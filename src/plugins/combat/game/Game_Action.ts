@@ -269,11 +269,17 @@ Game_Action.prototype.applyDecision = function() {
         case BattleOption.RELOAD:
             this.applyReload();
             break;
+        case BattleOption.CHANNELLING:
+            this.applyChannelling();
+            break;
         case BattleOption.USE_SPELL:
             this.applySpellDecision();
             break;
         case BattleOption.MOMENTUM_TRANSFER:
             this.applyMomentumTransfer();
+            break;
+        case BattleOption.DEFEND:
+            this.applyDefend();
             break;
         case BattleOption.USE_ITEM: // TODO
         case BattleOption.DISENGAGE: // TODO
@@ -379,7 +385,9 @@ Game_Action.prototype.applyChargeAttack = function() {
 };
 
 /**
- * Equip the decision's weapon, or the first melee weapon available (1 move point, or 1 action point)
+ * Equip the decision's weapon (1 move point, or 1 action point if no move point is left).
+ * Parry weapons and shields go to the second hand, other weapons to the main hand.
+ * Nothing is spent if the weapon is already equipped or not carried.
  */
 Game_Action.prototype.applySwitchWeapons = function() {
     const subject = this._subject;
@@ -389,11 +397,17 @@ Game_Action.prototype.applySwitchWeapons = function() {
     const weapons = subject._weapons || [];
     // TODO pass ActorWeapon data to Game_Action to avoid this
     const weaponId = TEW.DATABASE.WEAPONS.ARRAY.find(([_, data]) => data.name === this._object.name)[0];
-    const index = weapons.findIndex((weapon: ActorWeapon) => weapon.id === weaponId);
-    if (index < 0 || weapons[index].isInMainHand) {
+    const index = weapons.findIndex((weapon: ActorWeapon) =>
+        weapon.id === weaponId && !weapon.isInMainHand && !weapon.isInSecondHand);
+    if (index < 0) {
         return;
     }
-    subject.equipMainHand(index);
+    // TODO second hand handling
+    if (TEW.COMBAT.isSecondHandWeapon(this._object)) {
+        subject.equipSecondHand(index);
+    } else {
+        subject.equipMainHand(index);
+    }
 };
 
 /**
@@ -448,6 +462,11 @@ Game_Action.prototype.applyReload = function() {
         ...TEW.DATABASE.WEAPONS.RANGED_SET[mainHand.id]
     };
     
+    // No ammunition to load: nothing is spent (the player is warned by Scene_Battle.commandReload)
+    if (weaponData.ammo <= 0 && !this._subject.hasAmmoFor(weaponData)) {
+        return;
+    }
+
     let maxReload = 1;
     if (weaponData.qualities.includes(WeaponQuality.REPEATER)) {
         maxReload = 2;
@@ -470,7 +489,7 @@ Game_Action.prototype.applyReload = function() {
 
     // Empty weapon, spend X actions according to reload level
     } else if (weaponData.ammo === 0) { // TODO take the first valid ammunition type from inventory for now
-        let reloadLevel = TEW.COMBAT.getWeaponReloadLevel(weaponData);
+        let reloadLevel = TEW.COMBAT.getWeaponReloadLevel(weaponData) || 0; // No Reload quality: loaded for free
         if (this._subject.hasTalent("RAPID_RELOAD")) {
             reloadLevel -= 1;
         }
@@ -479,6 +498,9 @@ Game_Action.prototype.applyReload = function() {
         if (mainHand.currentReloadLevel >= reloadLevel) {
             const validAmmo = weaponData.ammunition;
             for (let ammoGroup of validAmmo) {
+                if (this._subject.ammoFromGroup(ammoGroup) <= 0) {
+                    continue; // firstAmmoFromGroup expects at least one ammunition of the group
+                }
                 const firstAvailableAmmoType = this._subject.firstAmmoFromGroup(ammoGroup);
                 const availableAmmo = this._subject.ammo(firstAvailableAmmoType);
                 if (availableAmmo > 0) {
@@ -486,6 +508,7 @@ Game_Action.prototype.applyReload = function() {
                     this._subject.removeAmmo(firstAvailableAmmoType, reloadedAmount);
                     mainHand.ammo = reloadedAmount;
                     mainHand.ammoType = firstAvailableAmmoType;
+                    mainHand.currentReloadLevel = 0;
                     break; // TODO success message/sound effect
                 }
             }
@@ -495,6 +518,27 @@ Game_Action.prototype.applyReload = function() {
             this._subject.spendActionPoint();
         }
     }
+};
+
+/**
+ * Defend (1 action point)
+ * TODO defensive effect, only the action point is spent for now
+ * TODO +2 on chosen skill between Dodge, Melee (Any) or Language (Magick)
+ */
+Game_Action.prototype.applyDefend = function() {
+    if (this._subject.hasActionPoint()) {
+        this._subject.spendActionPoint();
+    }
+};
+
+Game_Action.prototype.applyChannelling = function () {
+    if (!this._subject.hasActionPoint()) {
+        return;
+    }
+    // TODO animation + sound
+    // TODO Game_Action
+    this._subject.doChannelling();
+    this._subject.spendActionPoint();
 };
 
 /**

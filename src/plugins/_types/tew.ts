@@ -620,6 +620,29 @@ const TEW: {
 
             action?: string;
 
+            /** Battle menu commands names */
+            moveWalk?: string;
+            moveRun?: string;
+            moveCharge?: string;
+            moveSwitchWeapon?: string;
+            actionAttack?: string;
+            actionReload?: string;
+            actionSpell?: string;
+            actionChannelling?: string;
+            actionSkills?: string;
+            actionDefend?: string;
+            actionUseItem?: string;
+            recent?: string;
+
+            /** Name of the spell domain grouping petty and arcane spells in the Spells battle menu */
+            spellDomainArcane?: string;
+
+            /** Number of commands kept in the Recent battle menu */
+            recentCommandsMax?: number;
+
+            /** Message when reloading without ammunition: %1 is the battler, %2 the weapon */
+            reloadNoAmmoMessage?: string;
+
             /** Momentum menu and free actions names */
             momentum?: string;
             momentumTransfer?: string;
@@ -764,6 +787,11 @@ const TEW: {
         getWeaponFromId?: (weaponId: string) => MeleeWeapon | RangedWeapon;
 
         getWeaponReloadLevel?: (weaponData: RangedWeapon) => number;
+
+        /**
+         * Whether a weapon is held in the second hand when equipped (parry weapons and shields)
+         */
+        isSecondHandWeapon?: (weapon: MeleeWeapon | RangedWeapon) => boolean;
     };
 
     /** Shopping rules and utilities */

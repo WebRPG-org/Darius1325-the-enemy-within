@@ -352,13 +352,24 @@ TEW.COMBAT.SYSTEM.moveCharge = 'Charge';
 TEW.COMBAT.SYSTEM.moveSwitchWeapon = 'Switch weapons';
 TEW.COMBAT.SYSTEM.action = 'Action';
 TEW.COMBAT.SYSTEM.actionAttack = 'Attack';
-TEW.COMBAT.SYSTEM.actionSpell = 'Spell';
+TEW.COMBAT.SYSTEM.actionSpell = 'Magick';
+TEW.COMBAT.SYSTEM.actionPrayer = 'Faith';
 TEW.COMBAT.SYSTEM.actionChannelling = 'Channelling';
+TEW.COMBAT.SYSTEM.actionSkills = 'Skills';
+TEW.COMBAT.SYSTEM.actionDefend = 'Defend';
+TEW.COMBAT.SYSTEM.actionUseItem = 'Use item';
+TEW.COMBAT.SYSTEM.actionReload = 'Reload';
+TEW.COMBAT.SYSTEM.spellDomainArcane = 'Arcane';
 TEW.COMBAT.SYSTEM.momentum = 'Momentum';
-TEW.COMBAT.SYSTEM.momentumTransfer = 'Transfer';
+TEW.COMBAT.SYSTEM.momentumTransfer = 'Invigorate';
 TEW.COMBAT.SYSTEM.momentumDisengage = 'Disengage';
 TEW.COMBAT.SYSTEM.momentumOffHandAttack = 'Off-hand attack';
+TEW.COMBAT.SYSTEM.recent = 'Recent';
 TEW.COMBAT.SYSTEM.wait = 'Wait';
+// Recent menu: last commands used by an actor (Wait excluded)
+TEW.COMBAT.SYSTEM.recentCommandsMax = 5;
+// Reload: %1 is the battler, %2 the weapon
+TEW.COMBAT.SYSTEM.reloadNoAmmoMessage = '%1 has no ammunition left for %2!';
 // Momentum (WFRP 5th edition, replaces 4th edition advantages)
 TEW.COMBAT.SYSTEM.momentumTransferComp = 'LEADERSHIP'; // Free action: lose momentum to grant it to an ally on a successful test
 TEW.COMBAT.SYSTEM.momentumTransferModifier = 0; // Challenging leadership test
@@ -621,6 +632,17 @@ TEW.COMBAT.getWeaponFromId = (weaponId) => {
     }
     return meleeWeapon;
 };
+/**
+ * Parry weapons and shields are held in the second hand
+ */
+TEW.COMBAT.isSecondHandWeapon = (weapon) => {
+    return weapon.group === 5 /* WeaponGroup.PARRY */
+        || weapon.qualities.some((quality) => quality === "Shield" /* WeaponQuality.SHIELD_1 */
+            || quality === "Shield II" /* WeaponQuality.SHIELD_2 */
+            || quality === "Shield III" /* WeaponQuality.SHIELD_3 */
+            || quality === "Shield IV" /* WeaponQuality.SHIELD_4 */
+            || quality === "Shield V" /* WeaponQuality.SHIELD_5 */);
+};
 TEW.COMBAT.getWeaponReloadLevel = (weaponData) => {
     for (let quality of weaponData.qualities) {
         let reloadLevel;
@@ -673,6 +695,12 @@ Window_TacticsCommandBase.LINE_HEIGHT = 40;
 Window_TacticsCommandBase.ICON_SLOT_WIDTH = 40;
 Window_TacticsCommandBase.FONT_SIZE = 28;
 Window_TacticsCommandBase.BG_PADDING = 13;
+Window_TacticsCommandBase.ICON_OFFSET = 2; // Icons are 36px wide in a 40px slot
+Window_TacticsCommandBase.MAX_VISIBLE_LINES = 5; // More commands are scrolled
+// Menus are anchored at the bottom of the screen, each sub-menu at the right of its collapsed parent menus
+Window_TacticsCommandBase.MENU_X = 368;
+Window_TacticsCommandBase.MENU_BOTTOM = 711;
+Window_TacticsCommandBase.MENU_GAP = 4;
 Window_TacticsCommandBase.prototype = Object.create(Window_ActorCommand.prototype);
 Window_TacticsCommandBase.prototype.constructor = Window_TacticsCommandBase;
 Window_TacticsCommandBase.prototype.initialize = function () {
@@ -714,10 +742,36 @@ Window_TacticsCommandBase.prototype.setActor = function (actor) {
     this.activate();
     this.open();
 };
+/**
+ * The window is resized to its commands (up to MAX_VISIBLE_LINES) and stays anchored at the bottom of the screen
+ */
 Window_TacticsCommandBase.prototype.refresh = function () {
     if (this._actor && this._imagesReady) {
-        Window_ActorCommand.prototype.refresh.call(this);
+        this.clearCommandList();
+        this.makeCommandList();
+        this.move(this.xPos(), this.yPos(), this.width, this.windowHeight());
+        this.createContents();
+        Window_Selectable.prototype.refresh.call(this);
     }
+};
+Window_TacticsCommandBase.prototype.visibleLines = function () {
+    const commandCount = this._list ? this.maxItems() : 0; // No command list before Window_Command.initialize
+    return Math.min(Math.max(commandCount, 1), Window_TacticsCommandBase.MAX_VISIBLE_LINES);
+};
+/**
+ * Commands can carry their own icon: a system image name (icon) or an IconSet index (iconIndex).
+ * Otherwise icons() gives one system image name per command index.
+ */
+Window_TacticsCommandBase.prototype.addIconCommand = function (name, symbol, enabled = true, ext = null, icon, iconIndex) {
+    this._list.push({ name, symbol, enabled, ext, icon, iconIndex });
+};
+Window_TacticsCommandBase.prototype.commandIcon = function (index) {
+    const command = this._list[index];
+    return (command && command.icon) || this.icons()[index];
+};
+Window_TacticsCommandBase.prototype.commandIconIndex = function (index) {
+    const command = this._list[index];
+    return command ? command.iconIndex : undefined;
 };
 Window_TacticsCommandBase.prototype.drawAllItems = function () {
     this.contents.fontSize = Window_TacticsCommandBase.FONT_SIZE;
@@ -726,26 +780,40 @@ Window_TacticsCommandBase.prototype.drawAllItems = function () {
     this.resetTextColor();
 };
 Window_TacticsCommandBase.prototype.drawItem = function (index) {
-    const y = index * Window_TacticsCommandBase.LINE_HEIGHT;
-    let iconName = this.icons()[index];
-    if (this._index === index) {
-        iconName += '_selected';
+    const y = this.itemRect(index).y;
+    const isSelected = this._index === index;
+    // Disabled commands are grayed out
+    this.changePaintOpacity(this.isCommandEnabled(index));
+    const iconIndex = this.commandIconIndex(index);
+    let iconName = this.commandIcon(index);
+    if (iconIndex !== undefined) {
+        this.drawIcon(iconIndex, Window_TacticsCommandBase.ICON_OFFSET + 2, y + Window_TacticsCommandBase.ICON_OFFSET + 2);
     }
-    const bitmap = ImageManager.loadSystem(iconName);
-    this.contents.blt(bitmap, 0, 0, bitmap.rect.width, bitmap.rect.height, 2, y + 2);
-    // Extended view
-    console.log('Window_TacticsCommandBase.prototype.drawItem', this._state);
-    if (this._state === Window_TacticsCommandBase.STATE_EXTENDED) {
-        let textColor = Window_TacticsCommandBase.TEXT_COLOR;
-        if (this._index === index) {
-            textColor = Window_TacticsCommandBase.SELECTED_TEXT_COLOR;
+    else if (iconName) {
+        if (isSelected) {
+            iconName += '_selected';
         }
-        this.changeTextColor(textColor);
-        this.drawText(this.commandName(index), Window_TacticsCommandBase.LINE_HEIGHT, y, this.textMaxWidth());
+        // TODO inefficient
+        const bitmap = ImageManager.loadSystem(iconName);
+        if (bitmap.isReady()) {
+            this.contents.blt(bitmap, 0, 0, bitmap.width, bitmap.height, Window_TacticsCommandBase.ICON_OFFSET, y + Window_TacticsCommandBase.ICON_OFFSET);
+        }
+        else {
+            bitmap.addLoadListener(() => this.refresh());
+        }
     }
+    // Extended view
+    if (this._state === Window_TacticsCommandBase.STATE_EXTENDED) {
+        this.changeTextColor(isSelected ? Window_TacticsCommandBase.SELECTED_TEXT_COLOR : Window_TacticsCommandBase.TEXT_COLOR);
+        this.drawText(this.commandName(index), Window_TacticsCommandBase.ICON_SLOT_WIDTH, y, this.textMaxWidth());
+    }
+    this.changePaintOpacity(true);
+};
+Window_TacticsCommandBase.prototype.itemHeight = function () {
+    return Window_TacticsCommandBase.LINE_HEIGHT;
 };
 Window_TacticsCommandBase.prototype.itemRect = function (index) {
-    return new Rectangle(0, index * Window_TacticsCommandBase.LINE_HEIGHT, Window_TacticsCommandBase.ICON_SLOT_WIDTH + this.textMaxWidth(), Window_TacticsCommandBase.LINE_HEIGHT);
+    return new Rectangle(0, index * Window_TacticsCommandBase.LINE_HEIGHT - this._scrollY, Window_TacticsCommandBase.ICON_SLOT_WIDTH + this.textMaxWidth(), Window_TacticsCommandBase.LINE_HEIGHT);
 };
 Window_TacticsCommandBase.prototype.itemRectForText = function (index) {
     return this.itemRect(index);
@@ -806,16 +874,20 @@ Window_TacticsCommandBase.prototype.close = function () {
     ImageManager.releaseReservation(this.imageCacheRid());
     Window_ActorCommand.prototype.close.call(this);
 };
-Window_TacticsCommandBase.prototype.xPos = function () {
+/**
+ * Depth in the battle menus: 0 for the main menu, 1 for its sub-menus...
+ */
+Window_TacticsCommandBase.prototype.menuLevel = function () {
     return 0;
+};
+Window_TacticsCommandBase.prototype.xPos = function () {
+    return Window_TacticsCommandBase.MENU_X
+        + this.menuLevel() * (Window_TacticsCommandBase.COLLAPSED_WIDTH + Window_TacticsCommandBase.MENU_GAP);
 };
 Window_TacticsCommandBase.prototype.yPos = function () {
-    return 0;
+    return Window_TacticsCommandBase.MENU_BOTTOM - this.windowHeight();
 };
 Window_TacticsCommandBase.prototype.textMaxWidth = function () {
-    return 0;
-};
-Window_TacticsCommandBase.prototype.extendedWidth = function () {
     return 0;
 };
 Window_TacticsCommandBase.prototype.imageCacheRid = function () {
@@ -1147,6 +1219,12 @@ BattleManager.canActOrMove = function () {
     return !!this._subject && (this._subject.hasActionPoint() || this._subject.hasMovePoint());
 };
 /**
+ * Switching weapons costs a move point, or an action point if no move point is left
+ */
+BattleManager.canSwitchWeapons = function () {
+    return this._subject.hasWeaponToSwitch();
+};
+/**
  * Whether the active battler can still do something: act, move, or spend momentum on a free action
  */
 BattleManager.canInput = function () {
@@ -1183,6 +1261,12 @@ BattleManager.updateEnemyPhase = function () {
  */
 BattleManager.executeDecision = function (decision, modifiers = {}) {
     this.supplementActionParameters(decision);
+    if (this._subject.isActor()) {
+        const recentCommand = this.recentCommandFromDecision(decision, modifiers);
+        if (recentCommand) {
+            this._subject.registerRecentBattleCommand(recentCommand);
+        }
+    }
     this._decisionPointsBefore = this._subject.actionAndMovePoints();
     this._decisionAction = new Game_Action(this._subject, false, decision, modifiers);
     this._decisionAction.apply();
@@ -1199,11 +1283,11 @@ BattleManager.executeDecision = function (decision, modifiers = {}) {
  */
 BattleManager.supplementActionParameters = function (decision) {
     const option = decision.option;
-    if (!decision.weapon && (option === 6 /* BattleOption.MELEE_ATTACK */ || option === 7 /* BattleOption.RANGED_ATTACK */ || option === 10 /* BattleOption.RELOAD */)) {
+    if (!decision.weapon && (option === 6 /* BattleOption.MELEE_ATTACK */ || option === 7 /* BattleOption.RANGED_ATTACK */ || option === 11 /* BattleOption.RELOAD */)) {
         const weaponId = this._subject.equippedWeapon().id;
         decision.weapon = TEW.DATABASE.WEAPONS.MELEE_SET[weaponId] || TEW.DATABASE.WEAPONS.RANGED_SET[weaponId]; // TODO second hand
     }
-    else if (option === 9 /* BattleOption.USE_ITEM */) {
+    else if (option === 10 /* BattleOption.USE_ITEM */) {
         // TODO
     }
     else if (option === 8 /* BattleOption.USE_SPELL */) {
@@ -1264,6 +1348,77 @@ BattleManager.resumePlayerInput = function () {
     this._previewMoveOption = 1 /* BattleOption.WALK */;
     $gameSelector.performTransfer(this._subject.x, this._subject.y);
     this._battlePhase = BattlePhase.InputCommand;
+};
+// ----------------------
+// Recent commands (Recent battle menu)
+// ----------------------
+/**
+ * Battle menu command a player decision comes from. Wait is never registered.
+ */
+BattleManager.recentCommandFromDecision = function (decision, modifiers = {}) {
+    var _a;
+    switch (decision.option) {
+        case 1 /* BattleOption.WALK */:
+            return { command: "walk" /* BattleCommand.WALK */ };
+        case 2 /* BattleOption.RUN */:
+            return { command: "run" /* BattleCommand.RUN */ };
+        case 3 /* BattleOption.CHARGE */:
+            return { command: "charge" /* BattleCommand.CHARGE */ };
+        case 5 /* BattleOption.SWITCH_WEAPONS */:
+            return { command: "switchWeapons" /* BattleCommand.SWITCH_WEAPONS */ };
+        case 6 /* BattleOption.MELEE_ATTACK */:
+        case 7 /* BattleOption.RANGED_ATTACK */:
+            return modifiers.momentumAction === MomentumAction.OFF_HAND_ATTACK
+                ? { command: "momentumOffHandAttack" /* BattleCommand.MOMENTUM_OFF_HAND_ATTACK */ }
+                : { command: "attack" /* BattleCommand.ATTACK */ };
+        case 11 /* BattleOption.RELOAD */:
+            return { command: "reload" /* BattleCommand.RELOAD */ };
+        case 8 /* BattleOption.USE_SPELL */: {
+            const spellId = (_a = TEW.DATABASE.SPELLS.ARRAY.find(([_, spell]) => spell === decision.spell)) === null || _a === void 0 ? void 0 : _a[0];
+            return spellId ? { command: "spell" /* BattleCommand.SPELL */, spellId } : undefined;
+        }
+        case 12 /* BattleOption.MOMENTUM_TRANSFER */:
+            return { command: "momentumTransfer" /* BattleCommand.MOMENTUM_TRANSFER */ };
+        case 13 /* BattleOption.DEFEND */:
+            return { command: "defend" /* BattleCommand.DEFEND */ };
+        default:
+            return undefined;
+    }
+};
+/**
+ * Whether the active battler can use a recent command right now, with the same conditions as in the other battle menus
+ */
+BattleManager.canUseRecentCommand = function (recentCommand) {
+    const subject = this._subject;
+    if (!subject) {
+        return false;
+    }
+    switch (recentCommand.command) {
+        case "walk" /* BattleCommand.WALK */:
+            return this.canMove();
+        case "run" /* BattleCommand.RUN */:
+        case "charge" /* BattleCommand.CHARGE */:
+            return this.canRun();
+        case "switchWeapons" /* BattleCommand.SWITCH_WEAPONS */:
+            return this.canSwitchWeapons();
+        case "attack" /* BattleCommand.ATTACK */:
+            return this.canAct() && !subject.needsReload();
+        case "reload" /* BattleCommand.RELOAD */:
+            return this.canAct() && subject.needsReload();
+        case "spell" /* BattleCommand.SPELL */:
+            return this.canAct() && subject.hasSpell(recentCommand.spellId);
+        case "channelling" /* BattleCommand.CHANNELLING */:
+        case "defend" /* BattleCommand.DEFEND */:
+            return this.canAct();
+        case "momentumTransfer" /* BattleCommand.MOMENTUM_TRANSFER */:
+            return this.canTransferMomentum();
+        case "momentumDisengage" /* BattleCommand.MOMENTUM_DISENGAGE */:
+            return this.canDisengageWithMomentum();
+        case "momentumOffHandAttack" /* BattleCommand.MOMENTUM_OFF_HAND_ATTACK */:
+            return this.canMomentumAttack();
+        default:
+            return false;
+    }
 };
 // #endregion =========================== BattleManager_Decisions ============================== //
 // ============================== //
@@ -1908,7 +2063,7 @@ Game_Action.prototype.findBattlersInRange = function (battlers) {
 };
 Game_Action.prototype.updateRange = function () {
     // Momentum transfer has no range limit: only the allies who can receive it are targettable
-    if (this._option === 11 /* BattleOption.MOMENTUM_TRANSFER */) {
+    if (this._option === 12 /* BattleOption.MOMENTUM_TRANSFER */) {
         this._range = this._subject.momentumTransferTargets().map((ally) => [ally.tx, ally.ty]);
         return 0;
     }
@@ -2038,16 +2193,22 @@ Game_Action.prototype.applyDecision = function () {
         case 7 /* BattleOption.RANGED_ATTACK */:
             this.applyAttack(false);
             break;
-        case 10 /* BattleOption.RELOAD */:
+        case 11 /* BattleOption.RELOAD */:
             this.applyReload();
+            break;
+        case 9 /* BattleOption.CHANNELLING */:
+            this.applyChannelling();
             break;
         case 8 /* BattleOption.USE_SPELL */:
             this.applySpellDecision();
             break;
-        case 11 /* BattleOption.MOMENTUM_TRANSFER */:
+        case 12 /* BattleOption.MOMENTUM_TRANSFER */:
             this.applyMomentumTransfer();
             break;
-        case 9 /* BattleOption.USE_ITEM */: // TODO
+        case 13 /* BattleOption.DEFEND */:
+            this.applyDefend();
+            break;
+        case 10 /* BattleOption.USE_ITEM */: // TODO
         case 4 /* BattleOption.DISENGAGE */: // TODO
         default:
             console.log("TODO Game_Action decision option not handled:", this._option);
@@ -2140,7 +2301,9 @@ Game_Action.prototype.applyChargeAttack = function () {
     }
 };
 /**
- * Equip the decision's weapon, or the first melee weapon available (1 move point, or 1 action point)
+ * Equip the decision's weapon (1 move point, or 1 action point if no move point is left).
+ * Parry weapons and shields go to the second hand, other weapons to the main hand.
+ * Nothing is spent if the weapon is already equipped or not carried.
  */
 Game_Action.prototype.applySwitchWeapons = function () {
     const subject = this._subject;
@@ -2150,11 +2313,17 @@ Game_Action.prototype.applySwitchWeapons = function () {
     const weapons = subject._weapons || [];
     // TODO pass ActorWeapon data to Game_Action to avoid this
     const weaponId = TEW.DATABASE.WEAPONS.ARRAY.find(([_, data]) => data.name === this._object.name)[0];
-    const index = weapons.findIndex((weapon) => weapon.id === weaponId);
-    if (index < 0 || weapons[index].isInMainHand) {
+    const index = weapons.findIndex((weapon) => weapon.id === weaponId && !weapon.isInMainHand && !weapon.isInSecondHand);
+    if (index < 0) {
         return;
     }
-    subject.equipMainHand(index);
+    // TODO second hand handling
+    if (TEW.COMBAT.isSecondHandWeapon(this._object)) {
+        subject.equipSecondHand(index);
+    }
+    else {
+        subject.equipMainHand(index);
+    }
 };
 /**
  * Weapon attack against the decision's target (1 action point).
@@ -2203,6 +2372,10 @@ Game_Action.prototype.applyReload = function () {
         return; // TODO
     }
     const weaponData = Object.assign(Object.assign({}, mainHand), TEW.DATABASE.WEAPONS.RANGED_SET[mainHand.id]);
+    // No ammunition to load: nothing is spent (the player is warned by Scene_Battle.commandReload)
+    if (weaponData.ammo <= 0 && !this._subject.hasAmmoFor(weaponData)) {
+        return;
+    }
     let maxReload = 1;
     if (weaponData.qualities.includes("Repeater" /* WeaponQuality.REPEATER */)) {
         maxReload = 2;
@@ -2225,7 +2398,7 @@ Game_Action.prototype.applyReload = function () {
         // Empty weapon, spend X actions according to reload level
     }
     else if (weaponData.ammo === 0) { // TODO take the first valid ammunition type from inventory for now
-        let reloadLevel = TEW.COMBAT.getWeaponReloadLevel(weaponData);
+        let reloadLevel = TEW.COMBAT.getWeaponReloadLevel(weaponData) || 0; // No Reload quality: loaded for free
         if (this._subject.hasTalent("RAPID_RELOAD")) {
             reloadLevel -= 1;
         }
@@ -2233,6 +2406,9 @@ Game_Action.prototype.applyReload = function () {
         if (mainHand.currentReloadLevel >= reloadLevel) {
             const validAmmo = weaponData.ammunition;
             for (let ammoGroup of validAmmo) {
+                if (this._subject.ammoFromGroup(ammoGroup) <= 0) {
+                    continue; // firstAmmoFromGroup expects at least one ammunition of the group
+                }
                 const firstAvailableAmmoType = this._subject.firstAmmoFromGroup(ammoGroup);
                 const availableAmmo = this._subject.ammo(firstAvailableAmmoType);
                 if (availableAmmo > 0) {
@@ -2240,6 +2416,7 @@ Game_Action.prototype.applyReload = function () {
                     this._subject.removeAmmo(firstAvailableAmmoType, reloadedAmount);
                     mainHand.ammo = reloadedAmount;
                     mainHand.ammoType = firstAvailableAmmoType;
+                    mainHand.currentReloadLevel = 0;
                     break; // TODO success message/sound effect
                 }
             }
@@ -2248,6 +2425,25 @@ Game_Action.prototype.applyReload = function () {
             this._subject.spendActionPoint();
         }
     }
+};
+/**
+ * Defend (1 action point)
+ * TODO defensive effect, only the action point is spent for now
+ * TODO +2 on chosen skill between Dodge, Melee (Any) or Language (Magick)
+ */
+Game_Action.prototype.applyDefend = function () {
+    if (this._subject.hasActionPoint()) {
+        this._subject.spendActionPoint();
+    }
+};
+Game_Action.prototype.applyChannelling = function () {
+    if (!this._subject.hasActionPoint()) {
+        return;
+    }
+    // TODO animation + sound
+    // TODO Game_Action
+    this._subject.doChannelling();
+    this._subject.spendActionPoint();
 };
 /**
  * Cast the decision's spell on its target battler, or on every battler in the area of effect around its target tile (1 action point)
@@ -2631,7 +2827,7 @@ Game_Action.prototype.isInRange = function (x, y) {
     return this._range.some(pos => pos[0] === x && pos[1] === y);
 };
 Game_Action.prototype.color = function () {
-    if (this._option === 11 /* BattleOption.MOMENTUM_TRANSFER */) {
+    if (this._option === 12 /* BattleOption.MOMENTUM_TRANSFER */) {
         return TEW.COMBAT.SYSTEM.allyScopeColor;
     }
     return TEW.COMBAT.SYSTEM.enemyScopeColor; // TODO ally color for supportive spells and items
@@ -2653,7 +2849,7 @@ TEW.MEMORY.gameActorInitMembers = Game_Actor.prototype.initMembers;
 Game_Actor.prototype.initMembers = function () {
     TEW.MEMORY.gameActorInitMembers.call(this);
     this._lastSpell = new Game_Item();
-    this._lastBattleCommands = [];
+    this._recentBattleCommands = [];
 };
 Game_Actor.prototype.currentData = function () {
     return Game_Battler.prototype.currentData.call(this).concat(this.currentClass());
@@ -2705,8 +2901,12 @@ Game_Actor.prototype.isBattleMember = function () {
         return TEW.MEMORY.gameActorIsBattleMember.call(this);
     }
 };
+// Game_Item.setObject expects an [ID, data] entry for spells
 Game_Actor.prototype.setLastSpell = function (spellId) {
-    this._lastSpell.setObject(spellId);
+    this._lastSpell.setObject([spellId, TEW.DATABASE.SPELLS.SET[spellId]]);
+};
+Game_Actor.prototype.lastSpellId = function () {
+    return this._lastSpell && this._lastSpell.isSpell() ? this._lastSpell._itemId : null;
 };
 Game_Actor.prototype.onActionEnd = function () {
     Game_Battler.prototype.onActionEnd.call(this);
@@ -2725,11 +2925,21 @@ Game_Actor.prototype.refresh = function () {
         this.removeState(this.deathStateId());
     }
 };
-Game_Actor.prototype.updateLastBattleCommands = function (commandName, requirement) {
-    this._lastBattleCommands.unshift({ name: commandName, canUse: requirement });
-    if (this._lastBattleCommands.length > 4) { // TODO constant
-        this._lastBattleCommands.pop();
+/**
+ * Last commands used in battle, most recent first (Recent battle menu)
+ */
+Game_Actor.prototype.recentBattleCommands = function () {
+    if (!this._recentBattleCommands) {
+        this._recentBattleCommands = []; // Saves made before the Recent menu existed
     }
+    return this._recentBattleCommands;
+};
+/**
+ * A command used again moves back to the top of the list instead of being duplicated
+ */
+Game_Actor.prototype.registerRecentBattleCommand = function (recentCommand) {
+    const others = this.recentBattleCommands().filter((other) => other.command !== recentCommand.command || other.spellId !== recentCommand.spellId);
+    this._recentBattleCommands = [recentCommand, ...others].slice(0, TEW.COMBAT.SYSTEM.recentCommandsMax);
 };
 // unused RMMV base function
 Game_Actor.prototype.hasNoWeapons = function () {
@@ -2937,7 +3147,7 @@ Game_Battler.prototype.momentumDecision = function (allies, enemies) {
     }
     return {
         initiator: this,
-        option: 11 /* BattleOption.MOMENTUM_TRANSFER */,
+        option: 12 /* BattleOption.MOMENTUM_TRANSFER */,
         target: { type: 0 /* BattleTargetType.BATTLER */, target: engagedAlly },
     };
 };
@@ -3136,6 +3346,37 @@ Game_Battler.prototype.isMoving = function () {
 Game_Battler.prototype.turnTowardCharacter = function (character) {
     this.event().turnTowardCharacter(character);
 };
+// ----------------------
+// Weapons
+// ----------------------
+/**
+ * Data of the main hand weapon if it has to be reloaded before firing (blackpowder, engineering, crossbow)
+ */
+Game_Battler.prototype.reloadableWeapon = function () {
+    const mainHand = this.mainHand();
+    if (!mainHand || !mainHand.isReloadable) {
+        return undefined;
+    }
+    return TEW.DATABASE.WEAPONS.RANGED_SET[mainHand.id];
+};
+/**
+ * Whether the main hand weapon is reloadable and has no ammunition loaded
+ */
+Game_Battler.prototype.needsReload = function () {
+    return !!this.reloadableWeapon() && this.mainHand().ammo <= 0;
+};
+/**
+ * Whether the battler carries ammunition accepted by a ranged weapon
+ */
+Game_Battler.prototype.hasAmmoFor = function (weapon) {
+    return (weapon.ammunition || []).some(ammoGroup => this.ammoFromGroup(ammoGroup) > 0);
+};
+/**
+ * Whether the battler carries a weapon that is not equipped
+ */
+Game_Battler.prototype.hasWeaponToSwitch = function () {
+    return (this._weapons || []).some(weapon => !weapon.isInMainHand && !weapon.isInSecondHand);
+};
 /**
  * Channelling test (wfrp5e.pdf p236). Doubles:
  *  - on a success, add an extra Willpower Bonus SL to the pool of power
@@ -3158,18 +3399,18 @@ Game_Battler.prototype.doChannelling = function () {
                 this._channellingLevel += testResult.sl;
             }
         }
-        $gameMessage.add("You gained " + String(this._channellingLevel - previousChannellingLevel) + " channelling levels.");
+        BattleManager.displayMessage("You gained " + String(this._channellingLevel - previousChannellingLevel) + " channelling levels.");
     }
     else if (testResult.critical) {
         this._channellingLevel = Math.max(this._channellingLevel - TEW.DICE.roll(10), 0);
         const lostLevels = previousChannellingLevel - this._channellingLevel;
-        $gameMessage.add("You lost " + String(lostLevels) + " channelling levels.");
+        BattleManager.displayMessage("You lost " + String(lostLevels) + " channelling levels.");
         Game_Action.applyMiscast(this, false, lostLevels * TEW.COMBAT.SYSTEM.channellingFumbleMiscastBonus);
     }
     else {
         this._channellingLevel += testResult.sl;
         this._channellingLevel = Math.max(this._channellingLevel, 0);
-        $gameMessage.add("You lost " + String(previousChannellingLevel - this._channellingLevel) + " channelling levels.");
+        BattleManager.displayMessage("You lost " + String(previousChannellingLevel - this._channellingLevel) + " channelling levels.");
     }
 };
 /**
@@ -4912,11 +5153,10 @@ function Window_TacticsActionCommand() {
     this.initialize.apply(this, arguments);
 }
 Window_TacticsActionCommand.IMAGE_CACHE_RID = 'battleActionCommand';
-Window_TacticsActionCommand.X_POS = 458;
-Window_TacticsActionCommand.Y_POS = 467;
-Window_TacticsActionCommand.EXTENDED_WIDTH = 220;
 Window_TacticsActionCommand.TEXT_MAX_WIDTH = 150;
-Window_TacticsActionCommand.ICON_NAMES = ['icon_battleCommand_attack', 'icon_battleCommand_spell', 'icon_battleCommand_channelling'];
+// Attack or Reload, Spells, Skills, Defend, Use item
+// TODO dedicated skills, defend and item icons: existing icons are used as placeholders
+Window_TacticsActionCommand.ICON_NAMES = ['icon_battleCommand_attack', 'icon_battleCommand_spell', 'icon_battleCommand_action', 'icon_battleCommand_switchWeapons', 'icon_battleCommand_move'];
 Window_TacticsActionCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsActionCommand.prototype.constructor = Window_TacticsActionCommand;
 Window_TacticsActionCommand.prototype.initialize = function () {
@@ -4924,9 +5164,32 @@ Window_TacticsActionCommand.prototype.initialize = function () {
 };
 Window_TacticsActionCommand.prototype.makeCommandList = function () {
     if (this._actor) {
-        this.addCommand(TEW.COMBAT.SYSTEM.actionAttack, TEW.COMBAT.SYSTEM.actionAttack, BattleManager.canAct());
-        this.addCommand(TEW.COMBAT.SYSTEM.actionSpell, TEW.COMBAT.SYSTEM.actionSpell, BattleManager.canAct());
-        this.addCommand(TEW.COMBAT.SYSTEM.actionChannelling, TEW.COMBAT.SYSTEM.actionChannelling, BattleManager.canAct());
+        this.addAttackCommand();
+        this.addSpellOrPrayerCommand();
+        // TODO skills, displayed only for now
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionSkills, TEW.COMBAT.SYSTEM.actionSkills, false, null, 'icon_battleCommand_action');
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionDefend, TEW.COMBAT.SYSTEM.actionDefend, BattleManager.canAct(), null, 'icon_battleCommand_action');
+        // TODO items, displayed only for now
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionUseItem, TEW.COMBAT.SYSTEM.actionUseItem, false, null, 'icon_battleCommand_action');
+    }
+};
+/**
+ * An empty reloadable weapon (blackpowder, engineering, crossbow) must be reloaded before attacking
+ */
+Window_TacticsActionCommand.prototype.addAttackCommand = function () {
+    if (this._actor.needsReload()) {
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionReload, TEW.COMBAT.SYSTEM.actionReload, BattleManager.canAct(), null, 'icon_battleCommand_attack');
+    }
+    else {
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionAttack, TEW.COMBAT.SYSTEM.actionAttack, BattleManager.canAct(), null, 'icon_battleCommand_attack');
+    }
+};
+Window_TacticsActionCommand.prototype.addSpellOrPrayerCommand = function () {
+    if (this._actor.knownSpells().length > 0) {
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionSpell, TEW.COMBAT.SYSTEM.actionSpell, BattleManager.canAct(), null, 'icon_battleCommand_spell');
+    }
+    else if (this._actor.knownPrayers().length > 0) {
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionPrayer, TEW.COMBAT.SYSTEM.actionPrayer, BattleManager.canAct(), null, 'icon_battleCommand_spell');
     }
 };
 Window_TacticsActionCommand.prototype.select = function (index) {
@@ -4937,17 +5200,11 @@ Window_TacticsActionCommand.prototype.select = function (index) {
         BattleManager.refreshMoveTiles();
     }
 };
-Window_TacticsActionCommand.prototype.xPos = function () {
-    return Window_TacticsActionCommand.X_POS;
-};
-Window_TacticsActionCommand.prototype.yPos = function () {
-    return Window_TacticsActionCommand.Y_POS;
+Window_TacticsActionCommand.prototype.menuLevel = function () {
+    return 1;
 };
 Window_TacticsActionCommand.prototype.textMaxWidth = function () {
     return Window_TacticsActionCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsActionCommand.prototype.extendedWidth = function () {
-    return Window_TacticsActionCommand.EXTENDED_WIDTH;
 };
 Window_TacticsActionCommand.prototype.imageCacheRid = function () {
     return Window_TacticsActionCommand.IMAGE_CACHE_RID;
@@ -4957,182 +5214,77 @@ Window_TacticsActionCommand.prototype.icons = function () {
 };
 // #endregion =========================== Window_TacticsActionCommand ============================== //
 // ============================== //
-// #region ============================== HalfWindow_TacticsDetails ============================== //
-//-----------------------------------------------------------------------------
-// HalfWindow_TacticsDetails
-//
-// Super object to manage all item details windows
-function HalfWindow_TacticsDetails() {
-    this.initialize.apply(this, arguments);
-}
-HalfWindow_TacticsDetails.prototype = Object.create(Window_Base.prototype);
-HalfWindow_TacticsDetails.prototype.constructor = HalfWindow_TacticsDetails;
-// Initalizing the window
-HalfWindow_TacticsDetails.prototype.initialize = function (commandWindowHeight) {
-    Window_Base.prototype.initialize.call(this, Graphics.boxWidth / 2, 0, Graphics.boxWidth / 2, Graphics.boxHeight - commandWindowHeight);
-    this.width = Graphics.boxWidth / 2;
-    this.deactivate();
-    this.refresh();
-};
-HalfWindow_TacticsDetails.prototype.setActor = function (actor) {
-    if (this._actor !== actor) {
-        this._actor = actor;
-        this.refresh();
-    }
-};
-// Drawing a table with 2 columns
-HalfWindow_TacticsDetails.prototype.drawTable2Columns = function (x, y, width, rows, textArray) {
-    const cellWidthFirstRow = width / 3;
-    const cellWidthSecondRow = width / 3 * 2;
-    const cellHeight = this.lineHeight();
-    for (let row = 0; row < rows; row++) {
-        const cellXTh = x;
-        const cellXTd = x + cellWidthFirstRow;
-        const cellY = y + row * cellHeight;
-        this.drawText(textArray[row][0], cellXTh + 5, cellY, cellWidthFirstRow - 10, "left");
-        this.drawText(textArray[row][1], cellXTd + 5, cellY, cellWidthSecondRow - 10, "left");
-    }
-};
-// // Drawing a wrapped text - used to draw to description
-// HalfWindow_TacticsDetails.prototype.drawWrappedTextManually = function(text: string, x: number, y: number, fontSize: number) {
-//     const words = text.split(" ");
-//     const maxWidth = this.contentsWidth() - x;
-//     if (text.length <= 100){ this.contents.fontSize = 28; }
-//     else if (text.length <= 200){ this.contents.fontSize = 20; }
-//     // else if (text.length <= 200) { this.contents.fontSize = 16; }
-//     else { this.contents.fontSize = 16; }
-//     const spaceWidth = this.textWidth(" ");
-//     const lineHeight = fontSize * 1.2;
-//     let currentX = x;
-//     let currentY = y;
-//     words.forEach(word => {
-//         const wordWidth = this.textWidth(word);
-//         // If the word is too long, drawing it on the next line
-//         if (currentX + wordWidth > maxWidth) {
-//             currentX = x; // begining of the line
-//             currentY += lineHeight; // next line
-//         }
-//         // drawing it on the current line
-//         this.drawText(word, currentX, currentY, wordWidth, 'left');
-//         currentX += wordWidth + spaceWidth;
-//     });
-//     this.resetFontSettings();
-// };
-HalfWindow_TacticsDetails.prototype.drawLine = function (y) {
-    const lineWidth = 40;
-    const lineSize = 2;
-    this.contents.fillRect((this.contentsWidth() - lineWidth) / 2, y, lineWidth, lineSize, this.normalColor());
-};
-HalfWindow_TacticsDetails.prototype.clear = function () {
-    if (this.contents) {
-        this.contents.clear();
-    }
-};
-// #endregion =========================== HalfWindow_TacticsDetails ============================== //
-// ============================== //
-// #region ============================== HalfWindow_TacticsDetailsCommand ============================== //
-//-----------------------------------------------------------------------------
-// HalfWindow_TacticsDetailsCommand
-//
-// Super object to manage individual item command windows
-function HalfWindow_TacticsDetailsCommand() {
-    this.initialize.apply(this, arguments);
-}
-HalfWindow_TacticsDetailsCommand.prototype = Object.create(Window_Command.prototype);
-HalfWindow_TacticsDetailsCommand.prototype.constructor = HalfWindow_TacticsDetailsCommand;
-// Initializing the command window
-HalfWindow_TacticsDetailsCommand.prototype.initialize = function (actionsNumber = 2) {
-    this._actionsNumber = actionsNumber;
-    this._windowWidth = Graphics.boxWidth / 2;
-    this._windowHeight = this.fittingHeight(this._actionsNumber);
-    Window_Command.prototype.initialize.call(this, Graphics.boxWidth / 2, Graphics.boxHeight - this._windowHeight);
-    this.deactivate();
-};
-// Window Width
-HalfWindow_TacticsDetailsCommand.prototype.windowWidth = function () {
-    return this._windowWidth;
-};
-HalfWindow_TacticsDetailsCommand.prototype.addCommand = function (name, symbol, enabled = true, ext = null) {
-    this._list.push({ name: name, symbol: symbol, enabled: enabled, ext: ext });
-};
-HalfWindow_TacticsDetailsCommand.prototype.clear = function () {
-    this.clearCommandList();
-    Window_Selectable.prototype.refresh.call(this);
-};
-// #endregion =========================== HalfWindow_TacticsDetailsCommand ============================== //
-// ============================== //
-// #region ============================== HalfWindow_TacticsList ============================== //
-//-----------------------------------------------------------------------------
-// HalfWindow_TacticsList
-//
-// Super object to manage all inventory list windows
-function HalfWindow_TacticsList() {
-    this.initialize.apply(this, arguments);
-}
-HalfWindow_TacticsList.prototype = Object.create(Window_Selectable.prototype);
-HalfWindow_TacticsList.prototype.constructor = HalfWindow_TacticsList;
-// Inializing the window
-HalfWindow_TacticsList.prototype.initialize = function () {
-    Window_Selectable.prototype.initialize.call(this, 0, 0, Graphics.boxWidth / 2, Graphics.boxHeight);
-    this._actor = null;
-    this._maxItems = 0;
-    this._leftPadding = 10;
-    this._rightColumnWidth = 20;
-    this._rightColumnPosition = Graphics.boxWidth / 2 - this._rightColumnWidth * 4;
-    this._iconPadding = 5;
-    this.deactivate();
-    this.refresh();
-};
-// Setting the actor
-HalfWindow_TacticsList.prototype.setActor = function (actor) {
-    if (this._actor !== actor) {
-        this._actor = actor;
-        this.refresh();
-    }
-};
-// Refreshing the window
-HalfWindow_TacticsList.prototype.refresh = function () {
-    if (this.contents) {
-        this.contents.clear();
-    }
-    if (this._actor) {
-        this.drawAllItems();
-    }
-};
-// Number of items
-HalfWindow_TacticsList.prototype.maxItems = function () {
-    return this._maxItems;
-};
-// Number of columns
-HalfWindow_TacticsList.prototype.maxCols = () => 1;
-// #endregion =========================== HalfWindow_TacticsList ============================== //
-// ============================== //
 // #region ============================== Window_TacticsLastUsedCommand ============================== //
 //-----------------------------------------------------------------------------
-// Window_TacticsActionCommand
+// Window_TacticsLastUsedCommand
 //
-// The window for selecting an actor's action on the tactics screen.
+// The "Recent" window: last commands used by the actor (see Game_Actor.registerRecentBattleCommand).
+// Commands that cannot be used right now (no momentum, no action point...) are grayed out.
 function Window_TacticsLastUsedCommand() {
     this.initialize.apply(this, arguments);
 }
 Window_TacticsLastUsedCommand.IMAGE_CACHE_RID = 'battleLastUsedCommand';
-Window_TacticsLastUsedCommand.X_POS = 458;
-Window_TacticsLastUsedCommand.Y_POS = 467;
-Window_TacticsLastUsedCommand.EXTENDED_WIDTH = 220;
-Window_TacticsLastUsedCommand.TEXT_MAX_WIDTH = 150;
+Window_TacticsLastUsedCommand.TEXT_MAX_WIDTH = 200;
+Window_TacticsLastUsedCommand.SYMBOL = 'recentCommand';
+// Same icons as in the other battle menus
+Window_TacticsLastUsedCommand.ICONS = {
+    ["walk" /* BattleCommand.WALK */]: 'icon_battleCommand_walk',
+    ["run" /* BattleCommand.RUN */]: 'icon_battleCommand_run',
+    ["charge" /* BattleCommand.CHARGE */]: 'icon_battleCommand_charge',
+    ["switchWeapons" /* BattleCommand.SWITCH_WEAPONS */]: 'icon_battleCommand_switchWeapons',
+    ["attack" /* BattleCommand.ATTACK */]: 'icon_battleCommand_attack',
+    ["reload" /* BattleCommand.RELOAD */]: 'icon_battleCommand_attack',
+    ["spell" /* BattleCommand.SPELL */]: 'icon_battleCommand_spell',
+    ["channelling" /* BattleCommand.CHANNELLING */]: 'icon_battleCommand_channelling',
+    ["defend" /* BattleCommand.DEFEND */]: 'icon_battleCommand_switchWeapons',
+    ["momentumTransfer" /* BattleCommand.MOMENTUM_TRANSFER */]: 'icon_battleCommand_action',
+    ["momentumDisengage" /* BattleCommand.MOMENTUM_DISENGAGE */]: 'icon_battleCommand_move',
+    ["momentumOffHandAttack" /* BattleCommand.MOMENTUM_OFF_HAND_ATTACK */]: 'icon_battleCommand_attack'
+};
 Window_TacticsLastUsedCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsLastUsedCommand.prototype.constructor = Window_TacticsLastUsedCommand;
 Window_TacticsLastUsedCommand.prototype.initialize = function () {
     Window_TacticsCommandBase.prototype.initialize.call(this);
-    this._iconOrder = [];
 };
+/**
+ * Every command shares the same symbol, the recent command itself is the command's ext
+ */
 Window_TacticsLastUsedCommand.prototype.makeCommandList = function () {
     if (this._actor) {
-        let recentCommand;
-        for (recentCommand of this._actor._lastBattleCommands) {
-            this.addCommand(recentCommand.name, recentCommand.name, recentCommand.canUse());
-            this._iconOrder.push('icon_battleCommand_' + recentCommand.name);
-        }
+        this._actor.recentBattleCommands().forEach((recentCommand) => {
+            this.addIconCommand(this.recentCommandName(recentCommand), Window_TacticsLastUsedCommand.SYMBOL, BattleManager.canUseRecentCommand(recentCommand), recentCommand, Window_TacticsLastUsedCommand.ICONS[recentCommand.command]);
+        });
+    }
+};
+Window_TacticsLastUsedCommand.prototype.recentCommandName = function (recentCommand) {
+    var _a;
+    switch (recentCommand.command) {
+        case "walk" /* BattleCommand.WALK */:
+            return TEW.COMBAT.SYSTEM.moveWalk;
+        case "run" /* BattleCommand.RUN */:
+            return TEW.COMBAT.SYSTEM.moveRun;
+        case "charge" /* BattleCommand.CHARGE */:
+            return TEW.COMBAT.SYSTEM.moveCharge;
+        case "switchWeapons" /* BattleCommand.SWITCH_WEAPONS */:
+            return TEW.COMBAT.SYSTEM.moveSwitchWeapon;
+        case "attack" /* BattleCommand.ATTACK */:
+            return TEW.COMBAT.SYSTEM.actionAttack;
+        case "reload" /* BattleCommand.RELOAD */:
+            return TEW.COMBAT.SYSTEM.actionReload;
+        case "spell" /* BattleCommand.SPELL */:
+            return ((_a = TEW.DATABASE.SPELLS.SET[recentCommand.spellId]) === null || _a === void 0 ? void 0 : _a.name) || TEW.COMBAT.SYSTEM.actionSpell;
+        case "channelling" /* BattleCommand.CHANNELLING */:
+            return TEW.COMBAT.SYSTEM.actionChannelling;
+        case "defend" /* BattleCommand.DEFEND */:
+            return TEW.COMBAT.SYSTEM.actionDefend;
+        case "momentumTransfer" /* BattleCommand.MOMENTUM_TRANSFER */:
+            return TEW.COMBAT.SYSTEM.momentumTransfer;
+        case "momentumDisengage" /* BattleCommand.MOMENTUM_DISENGAGE */:
+            return TEW.COMBAT.SYSTEM.momentumDisengage;
+        case "momentumOffHandAttack" /* BattleCommand.MOMENTUM_OFF_HAND_ATTACK */:
+            return TEW.COMBAT.SYSTEM.momentumOffHandAttack;
+        default:
+            return '';
     }
 };
 Window_TacticsLastUsedCommand.prototype.select = function (index) {
@@ -5143,23 +5295,17 @@ Window_TacticsLastUsedCommand.prototype.select = function (index) {
         BattleManager.refreshMoveTiles();
     }
 };
-Window_TacticsLastUsedCommand.prototype.xPos = function () {
-    return Window_TacticsLastUsedCommand.X_POS;
-};
-Window_TacticsLastUsedCommand.prototype.yPos = function () {
-    return Window_TacticsLastUsedCommand.Y_POS;
+Window_TacticsLastUsedCommand.prototype.menuLevel = function () {
+    return 1;
 };
 Window_TacticsLastUsedCommand.prototype.textMaxWidth = function () {
     return Window_TacticsLastUsedCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsLastUsedCommand.prototype.extendedWidth = function () {
-    return Window_TacticsLastUsedCommand.EXTENDED_WIDTH;
 };
 Window_TacticsLastUsedCommand.prototype.imageCacheRid = function () {
     return Window_TacticsLastUsedCommand.IMAGE_CACHE_RID;
 };
 Window_TacticsLastUsedCommand.prototype.icons = function () {
-    return this._iconOrder;
+    return Object.keys(Window_TacticsLastUsedCommand.ICONS).map(command => Window_TacticsLastUsedCommand.ICONS[command]);
 };
 // #endregion =========================== Window_TacticsLastUsedCommand ============================== //
 // ============================== //
@@ -5172,9 +5318,6 @@ function Window_TacticsMomentumCommand() {
     this.initialize.apply(this, arguments);
 }
 Window_TacticsMomentumCommand.IMAGE_CACHE_RID = 'battleMomentumCommand';
-Window_TacticsMomentumCommand.X_POS = 458;
-Window_TacticsMomentumCommand.Y_POS = 467;
-Window_TacticsMomentumCommand.EXTENDED_WIDTH = 220;
 Window_TacticsMomentumCommand.TEXT_MAX_WIDTH = 150;
 // TODO dedicated momentum icons: existing icons are used as placeholders
 Window_TacticsMomentumCommand.ICON_NAMES = ['icon_battleCommand_action', 'icon_battleCommand_move', 'icon_battleCommand_attack'];
@@ -5190,17 +5333,11 @@ Window_TacticsMomentumCommand.prototype.makeCommandList = function () {
         this.addCommand(TEW.COMBAT.SYSTEM.momentumOffHandAttack, TEW.COMBAT.SYSTEM.momentumOffHandAttack, BattleManager.canMomentumAttack());
     }
 };
-Window_TacticsMomentumCommand.prototype.xPos = function () {
-    return Window_TacticsMomentumCommand.X_POS;
-};
-Window_TacticsMomentumCommand.prototype.yPos = function () {
-    return Window_TacticsMomentumCommand.Y_POS;
+Window_TacticsMomentumCommand.prototype.menuLevel = function () {
+    return 1;
 };
 Window_TacticsMomentumCommand.prototype.textMaxWidth = function () {
     return Window_TacticsMomentumCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsMomentumCommand.prototype.extendedWidth = function () {
-    return Window_TacticsMomentumCommand.EXTENDED_WIDTH;
 };
 Window_TacticsMomentumCommand.prototype.imageCacheRid = function () {
     return Window_TacticsMomentumCommand.IMAGE_CACHE_RID;
@@ -5219,9 +5356,6 @@ function Window_TacticsMoveCommand() {
     this.initialize.apply(this, arguments);
 }
 Window_TacticsMoveCommand.IMAGE_CACHE_RID = 'battleMoveCommand';
-Window_TacticsMoveCommand.X_POS = 458;
-Window_TacticsMoveCommand.Y_POS = 467;
-Window_TacticsMoveCommand.EXTENDED_WIDTH = 220;
 Window_TacticsMoveCommand.TEXT_MAX_WIDTH = 150;
 Window_TacticsMoveCommand.ICON_NAMES = ['icon_battleCommand_walk', 'icon_battleCommand_run', 'icon_battleCommand_charge', 'icon_battleCommand_switchWeapons'];
 Window_TacticsMoveCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
@@ -5257,7 +5391,7 @@ Window_TacticsMoveCommand.prototype.addChargeCommand = function () {
     this.addCommand(TEW.COMBAT.SYSTEM.moveCharge, TEW.COMBAT.SYSTEM.moveCharge, BattleManager.canRun());
 };
 Window_TacticsMoveCommand.prototype.addSwitchWeaponCommand = function () {
-    this.addCommand(TEW.COMBAT.SYSTEM.moveSwitchWeapon, TEW.COMBAT.SYSTEM.moveSwitchWeapon, BattleManager.canMove());
+    this.addCommand(TEW.COMBAT.SYSTEM.moveSwitchWeapon, TEW.COMBAT.SYSTEM.moveSwitchWeapon, BattleManager.canSwitchWeapons());
 };
 Window_TacticsMoveCommand.prototype.select = function (index) {
     Window_TacticsCommandBase.prototype.select.call(this, index);
@@ -5266,17 +5400,11 @@ Window_TacticsMoveCommand.prototype.select = function (index) {
         BattleManager.previewMoveOption(option);
     }
 };
-Window_TacticsMoveCommand.prototype.xPos = function () {
-    return Window_TacticsMoveCommand.X_POS;
-};
-Window_TacticsMoveCommand.prototype.yPos = function () {
-    return Window_TacticsMoveCommand.Y_POS;
+Window_TacticsMoveCommand.prototype.menuLevel = function () {
+    return 1;
 };
 Window_TacticsMoveCommand.prototype.textMaxWidth = function () {
     return Window_TacticsMoveCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsMoveCommand.prototype.extendedWidth = function () {
-    return Window_TacticsMoveCommand.EXTENDED_WIDTH;
 };
 Window_TacticsMoveCommand.prototype.imageCacheRid = function () {
     return Window_TacticsMoveCommand.IMAGE_CACHE_RID;
@@ -5329,6 +5457,86 @@ SceneManager.isCurrentScene = function (sceneClass) {
 };
 // #endregion =========================== SceneManager ============================== //
 // ============================== //
+// #region ============================== Window_TacticsSpellCommand ============================== //
+//-----------------------------------------------------------------------------
+// Window_TacticsSpellCommand
+//
+// The Spells window: Channelling, then the spell domains the caster knows spells from (Arcane, then their wind).
+// Each domain opens its spell list (Window_TacticsSpellList).
+function Window_TacticsSpellCommand() {
+    this.initialize.apply(this, arguments);
+}
+Window_TacticsSpellCommand.IMAGE_CACHE_RID = 'battleSpellCommand';
+Window_TacticsSpellCommand.TEXT_MAX_WIDTH = 150;
+Window_TacticsSpellCommand.DOMAIN_SYMBOL = 'spellDomain';
+Window_TacticsSpellCommand.ICON_NAMES = ['icon_battleCommand_channelling', 'icon_battleCommand_spell'];
+Window_TacticsSpellCommand.DOMAIN_ORDER = [
+    "Petty" /* SpellDomain.PETTY */,
+    "Arcane" /* SpellDomain.ARCANE */,
+    "Fire" /* SpellDomain.AQSHY */,
+    "Heavens" /* SpellDomain.AZYR */,
+    "Dark" /* SpellDomain.DHAR */,
+    "Beasts" /* SpellDomain.GHUR */,
+    "Life" /* SpellDomain.GHYRAN */,
+    "Metal" /* SpellDomain.CHAMON */,
+    "Light" /* SpellDomain.HYSH */,
+    "Death" /* SpellDomain.SHYISH */,
+    "Shadow" /* SpellDomain.ULGU */
+];
+Window_TacticsSpellCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
+Window_TacticsSpellCommand.prototype.constructor = Window_TacticsSpellCommand;
+Window_TacticsSpellCommand.prototype.initialize = function () {
+    Window_TacticsCommandBase.prototype.initialize.call(this);
+};
+/**
+ * Domain commands carry their domain group as ext (see Window_TacticsSpellList.domainGroup)
+ */
+Window_TacticsSpellCommand.prototype.makeCommandList = function () {
+    if (this._actor) {
+        this.addIconCommand(TEW.COMBAT.SYSTEM.actionChannelling, TEW.COMBAT.SYSTEM.actionChannelling, BattleManager.canAct(), null, 'icon_battleCommand_channelling');
+        this.knownDomains().forEach((domain) => {
+            this.addIconCommand(this.domainName(domain), Window_TacticsSpellCommand.DOMAIN_SYMBOL, BattleManager.canAct(), domain, 'icon_battleCommand_spell');
+        });
+    }
+};
+/**
+ * Domains of the actor's spells, Arcane first
+ */
+Window_TacticsSpellCommand.prototype.knownDomains = function () {
+    const domains = [];
+    for (let spellId of this._actor.knownSpells()) {
+        const domain = TEW.DATABASE.SPELLS.SET[spellId].domain;
+        if (!domains.includes(domain)) {
+            domains.push(domain);
+        }
+    }
+    return domains.sort((a, b) => Window_TacticsSpellCommand.DOMAIN_ORDER.indexOf(a)
+        - Window_TacticsSpellCommand.DOMAIN_ORDER.indexOf(b));
+};
+/**
+ * Lore spells are named after their wind, e.g. "Aqshy"
+ */
+Window_TacticsSpellCommand.prototype.domainName = function (domain) {
+    if (domain === "Arcane" /* SpellDomain.ARCANE */) {
+        return TEW.COMBAT.SYSTEM.spellDomainArcane;
+    }
+    const windId = TEW.MAGIC.WIND_IDS.find(wind => TEW.MAGIC.WIND_DOMAINS[wind] === domain);
+    return windId ? TEW.MAGIC.WIND_NAMES[windId] : domain;
+};
+Window_TacticsSpellCommand.prototype.menuLevel = function () {
+    return 2;
+};
+Window_TacticsSpellCommand.prototype.textMaxWidth = function () {
+    return Window_TacticsSpellCommand.TEXT_MAX_WIDTH;
+};
+Window_TacticsSpellCommand.prototype.imageCacheRid = function () {
+    return Window_TacticsSpellCommand.IMAGE_CACHE_RID;
+};
+Window_TacticsSpellCommand.prototype.icons = function () {
+    return Window_TacticsSpellCommand.ICON_NAMES;
+};
+// #endregion =========================== Window_TacticsSpellCommand ============================== //
+// ============================== //
 // #region ============================== Window_TacticsSpellDetails ============================== //
 function Window_TacticsSpellDetails() {
     this.initialize.apply(this, arguments);
@@ -5353,279 +5561,111 @@ Window_TacticsSpellDetails.prototype.drawDetails = function (spell) {
 // #endregion =========================== Window_TacticsSpellDetails ============================== //
 // ============================== //
 // #region ============================== Window_TacticsSpellList ============================== //
-// ----------------------
+//-----------------------------------------------------------------------------
+// Window_TacticsSpellList
+//
+// Spells of the domain chosen in the Spells window (Window_TacticsSpellCommand)
 function Window_TacticsSpellList() {
     this.initialize.apply(this, arguments);
 }
-Window_TacticsSpellList.prototype = Object.create(Window_Selectable.prototype);
+Window_TacticsSpellList.IMAGE_CACHE_RID = 'battleSpellList';
+Window_TacticsSpellList.TEXT_MAX_WIDTH = 240;
+Window_TacticsSpellList.SYMBOL = 'spell';
+Window_TacticsSpellList.ICON_NAMES = ['icon_battleCommand_spell'];
+Window_TacticsSpellList.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsSpellList.prototype.constructor = Window_TacticsSpellList;
 Window_TacticsSpellList.prototype.initialize = function () {
-    Window_Selectable.prototype.initialize.call(this, 440, Graphics.boxHeight - this.windowHeight(), this.windowWidth(), this.windowHeight());
+    Window_TacticsCommandBase.prototype.initialize.call(this);
+    this._domainGroup = "Arcane" /* SpellDomain.ARCANE */;
 };
-Window_TacticsSpellList.prototype.setActor = function (actor) {
-    if (this._actor !== actor) {
-        this._actor = actor;
-        this.syncActor();
+// To call before setActor
+Window_TacticsSpellList.prototype.setDomainGroup = function (domainGroup) {
+    this._domainGroup = domainGroup;
+};
+/**
+ * Spell commands carry their spell ID as ext
+ */
+Window_TacticsSpellList.prototype.makeCommandList = function () {
+    if (this._actor) {
+        this._actor.knownSpells()
+            .filter((spellId) => TEW.DATABASE.SPELLS.SET[spellId].domain === this._domainGroup)
+            .forEach((spellId) => {
+            const spell = TEW.DATABASE.SPELLS.SET[spellId];
+            this.addIconCommand(spell.name, Window_TacticsSpellList.SYMBOL, BattleManager.canAct(), spellId, 'icon_battleCommand_spell');
+        });
     }
 };
-Window_TacticsSpellList.prototype.syncActor = function () {
-    console.log(this._actor._spells);
-    this._maxItems = this._actor._spells.length;
-    this.refresh();
+/**
+ * The last spell cast is selected by default
+ */
+Window_TacticsSpellList.prototype.selectLast = function () {
+    this.select(Math.max(this.findExt(this._actor ? this._actor.lastSpellId() : null), 0));
 };
-Window_TacticsSpellList.prototype.drawAllItems = function () {
-    var topIndex = this.topIndex();
-    console.log(this.maxPageItems());
-    for (var i = 0; i < this.maxPageItems(); i++) {
-        var index = topIndex + i;
-        if (index < this.maxItems()) {
-            this.drawItem(index);
-        }
-    }
+Window_TacticsSpellList.prototype.menuLevel = function () {
+    return 3;
 };
-Window_TacticsSpellList.prototype.drawItem = function (index) {
-    const normalizedIndex = index - this.topIndex();
-    const x = 160 * (normalizedIndex % this.maxCols()); // TODO constant
-    const y = Math.floor(normalizedIndex / this.maxCols()) * TEW.MENU.LINE_HEIGHT;
-    const spell = TEW.DATABASE.SPELLS.SET[this.spellFromIndex(index)];
-    this.drawText(spell.name, x, y, this.contentsWidth());
+Window_TacticsSpellList.prototype.textMaxWidth = function () {
+    return Window_TacticsSpellList.TEXT_MAX_WIDTH;
 };
-Window_TacticsSpellList.prototype.spellFromIndex = function (index) {
-    return this._actor._spells[index];
+Window_TacticsSpellList.prototype.imageCacheRid = function () {
+    return Window_TacticsSpellList.IMAGE_CACHE_RID;
 };
-Window_TacticsSpellList.prototype.item = function () {
-    return this.spellFromIndex(this.index());
+Window_TacticsSpellList.prototype.icons = function () {
+    return Window_TacticsSpellList.ICON_NAMES;
 };
-Window_TacticsSpellList.prototype.select = function (index) {
-    this._index = index;
-    if (this._index >= 0) {
-        this.callHandler("show_spell_details");
-    }
-    this._stayCount = 0;
-    this.ensureCursorVisible();
-    this.updateCursor();
-    this.callUpdateHelp();
-};
-Window_TacticsSpellList.prototype.processOk = function () {
-    if (this.isCurrentItemEnabled()) {
-        this.playOkSound();
-        this.updateInputData();
-        this.callOkHandler();
-    }
-    else {
-        this.playBuzzerSound();
-    }
-};
-Window_TacticsSpellList.prototype.maxItems = function () {
-    return this._maxItems;
-};
-Window_TacticsSpellList.prototype.maxCols = () => 3;
 // #endregion =========================== Window_TacticsSpellList ============================== //
 // ============================== //
-// #region ============================== Window_TacticsWeaponCommand ============================== //
+// #region ============================== Window_TacticsWeaponList ============================== //
 //-----------------------------------------------------------------------------
-// Window_TacticsWeaponCommand
+// Window_TacticsWeaponList
 //
-// Weapon individual commands window
-function Window_TacticsWeaponCommand() {
+// Switch weapons window: weapons carried by the actor. Equipped weapons are grayed out, so that a point is only
+// spent when a weapon is actually switched (see Game_Action.applySwitchWeapons).
+function Window_TacticsWeaponList() {
     this.initialize.apply(this, arguments);
 }
-Window_TacticsWeaponCommand.prototype = Object.create(HalfWindow_TacticsDetailsCommand.prototype);
-Window_TacticsWeaponCommand.prototype.constructor = Window_TacticsWeaponCommand;
-// Initializing the command window
-Window_TacticsWeaponCommand.prototype.initialize = function () {
-    HalfWindow_TacticsDetailsCommand.prototype.initialize.call(this, 1);
+Window_TacticsWeaponList.IMAGE_CACHE_RID = 'battleWeaponList';
+Window_TacticsWeaponList.TEXT_MAX_WIDTH = 240;
+Window_TacticsWeaponList.SYMBOL = 'weapon';
+Window_TacticsWeaponList.prototype = Object.create(Window_TacticsCommandBase.prototype);
+Window_TacticsWeaponList.prototype.constructor = Window_TacticsWeaponList;
+Window_TacticsWeaponList.prototype.initialize = function () {
+    Window_TacticsCommandBase.prototype.initialize.call(this);
 };
-Window_TacticsWeaponCommand.prototype.makeCommandList = function () {
-    this.addCommand(TextManager.inventoryWeaponEquip, 'inventory_weapon_equip');
-};
-Window_TacticsWeaponCommand.prototype.refreshCommand = function (actor, weaponIndex = 0) {
-    if (actor) {
-        const weapon = actor.weapon(weaponIndex);
-        this.clearCommandList();
-        if (weapon.isInMainHand || weapon.isInSecondHand) {
-            this.addCommand(TextManager.inventoryWeaponUnequip, 'inventory_weapon_unequip');
-        }
-        else {
-            this.addCommand(TextManager.inventoryWeaponEquip, 'inventory_weapon_equip');
-        }
-        this.createContents();
-        Window_Selectable.prototype.refresh.call(this);
+/**
+ * Weapon commands carry the weapon data (MeleeWeapon or RangedWeapon) as ext, and are drawn with the weapon's icon
+ */
+Window_TacticsWeaponList.prototype.makeCommandList = function () {
+    if (this._actor) {
+        const canSwitch = BattleManager.canActOrMove();
+        this._actor._weapons.forEach((actorWeapon) => {
+            const weapon = TEW.COMBAT.getWeaponFromId(actorWeapon.id);
+            if (weapon) {
+                const isEquipped = actorWeapon.isInMainHand || actorWeapon.isInSecondHand;
+                this.addIconCommand(weapon.name, Window_TacticsWeaponList.SYMBOL, canSwitch && !isEquipped, weapon, undefined, weapon.icon);
+            }
+        });
     }
 };
-// #endregion =========================== Window_TacticsWeaponCommand ============================== //
-// ============================== //
-// #region ============================== Window_TacticsWeaponDetails ============================== //
-//-----------------------------------------------------------------------------
-// Window_TacticsWeaponDetails
-//
-// Weapon details window
-function Window_TacticsWeaponDetails() {
-    this.initialize.apply(this, arguments);
-}
-Window_TacticsWeaponDetails.prototype = Object.create(HalfWindow_TacticsDetails.prototype);
-Window_TacticsWeaponDetails.prototype.constructor = Window_TacticsWeaponDetails;
-Window_TacticsWeaponDetails.prototype.initialize = function (commandWindowHeight = 0) {
-    HalfWindow_TacticsDetails.prototype.initialize.call(this, commandWindowHeight);
-    this._weapon = null;
+/**
+ * First weapon that can be equipped
+ */
+Window_TacticsWeaponList.prototype.selectLast = function () {
+    this.select(Math.max(this._list.findIndex(command => command.enabled), 0));
 };
-// Refreshing the window
-Window_TacticsWeaponDetails.prototype.refresh = function () {
-    this.contents.clear();
-    if (this._weapon) {
-        this.drawDetails(this._weapon);
-    }
+Window_TacticsWeaponList.prototype.menuLevel = function () {
+    return 2;
 };
-// Erase window content
-Window_TacticsWeaponDetails.prototype.empty = function () {
-    this._weapon = null;
+Window_TacticsWeaponList.prototype.textMaxWidth = function () {
+    return Window_TacticsWeaponList.TEXT_MAX_WIDTH;
 };
-// Drawing the details
-Window_TacticsWeaponDetails.prototype.drawDetails = function (weapon) {
-    // Title
-    this.drawUnderlinedText(weapon.name, 0, 0, this.contentsWidth(), "center");
-    // Item's Icon
-    this.drawIcon(weapon.icon, 0, 0);
-    // Availability Icon
-    this.drawIcon(weapon.availabilityIcon, this.contentsWidth() - 32, 0);
-    // Table
-    this.drawTable2Columns(0, 80, this.contentsWidth(), 2, [
-        // ["Owned :", "x" + item[1].quantity],
-        ["Group :", weapon.groupLabel],
-        ["Enc. :", weapon.enc]
-    ]);
-    this.drawLine(200);
-    // Description
-    this.drawWrappedTextManually(weapon.description, 0, 220, 160 // 440 (Height) - 60 (2 * Padding) - 220 (Starting Y)
-    );
+Window_TacticsWeaponList.prototype.imageCacheRid = function () {
+    return Window_TacticsWeaponList.IMAGE_CACHE_RID;
 };
-// #endregion =========================== Window_TacticsWeaponDetails ============================== //
-// ============================== //
-// #region ============================== Window_TacticsWeapons ============================== //
-// ----------------------
-function Window_TacticsWeapons() {
-    this.initialize.apply(this, arguments);
-}
-Window_TacticsWeapons.prototype = Object.create(HalfWindow_TacticsList.prototype);
-Window_TacticsWeapons.prototype.constructor = Window_TacticsWeapons;
-Window_TacticsWeapons.prototype.initialize = function () {
-    HalfWindow_TacticsList.prototype.initialize.call(this);
+Window_TacticsWeaponList.prototype.icons = function () {
+    return [];
 };
-Window_TacticsWeapons.prototype.setActor = function (actor) {
-    if (this._actor !== actor) {
-        this._actor = actor;
-        this.syncActor();
-    }
-};
-Window_TacticsWeapons.prototype.length = function () {
-    return this._weapons.length
-        + (this._mainHandWeapon != undefined ? 1 : 0)
-        + (this._secondHandWeapon != undefined ? 1 : 0);
-};
-Window_TacticsWeapons.prototype.syncActor = function () {
-    const actor = this._actor;
-    const displayedWeapons = actor._weapons.map((weapon, index) => {
-        const weaponData = Object.assign({}, TEW.DATABASE.WEAPONS.ARRAY.find(w => w[0] === weapon.id));
-        return Object.assign(Object.assign(Object.assign({ id: weaponData[0] }, weaponData[1]), weapon), { equipIndex: index, equipIcon: weapon.isInMainHand
-                ? TEW.DATABASE.ICONS.SET.EQUIPPED_MAIN_HAND
-                : weapon.isInSecondHand
-                    ? TEW.DATABASE.ICONS.SET.EQUIPPED_SECOND_HAND
-                    : 0 });
-    });
-    this._weapons = displayedWeapons.filter((weapon) => !weapon.isInMainHand && !weapon.isInSecondHand);
-    this._maxItems = this._weapons.length;
-    this._mainHandWeapon = displayedWeapons.find((weapon) => weapon.isInMainHand);
-    if (this._mainHandWeapon) {
-        this._maxItems++;
-    }
-    this._secondHandWeapon = displayedWeapons.find((weapon) => weapon.isInSecondHand);
-    if (this._secondHandWeapon) {
-        this._maxItems++;
-    }
-    this.refresh();
-};
-Window_TacticsWeapons.prototype.drawAllItems = function () {
-    var topIndex = this.topIndex();
-    for (var i = 0; i < this.maxPageItems(); i++) {
-        var index = topIndex + i;
-        if (index < this.maxItems()) {
-            this.drawItem(index);
-        }
-    }
-};
-Window_TacticsWeapons.prototype.drawItem = function (index) {
-    const normalizedIndex = index - this.topIndex();
-    const x = 48;
-    const y = normalizedIndex * TEW.MENU.LINE_HEIGHT;
-    const weapon = this.weaponFromIndex(index);
-    if (weapon) {
-        this.changeTextColor(this.systemColor());
-        this.drawIcon(weapon.equipIcon || 0, x - 32, y);
-        this.drawIcon(weapon.icon, x, y);
-        this.drawText(weapon.name, x + 32 + this._iconPadding, y, this.contentsWidth());
-        this.resetTextColor();
-    }
-};
-Window_TacticsWeapons.prototype.weaponFromIndex = function (index) {
-    index = Math.min(index, this.maxItems() - 1);
-    let weapon;
-    if (index === 0) {
-        if (this._mainHandWeapon) {
-            weapon = this._mainHandWeapon;
-        }
-        else if (this._secondHandWeapon) {
-            weapon = this._secondHandWeapon;
-        }
-        else {
-            weapon = this._weapons[0];
-        }
-    }
-    else if (index === 1) {
-        if (this._mainHandWeapon && this._secondHandWeapon) {
-            weapon = this._secondHandWeapon;
-        }
-        else if (this._mainHandWeapon || this._secondHandWeapon) {
-            weapon = this._weapons[0];
-        }
-        else {
-            weapon = this._weapons[1];
-        }
-    }
-    else {
-        let realIndex = index;
-        if (this._mainHandWeapon)
-            realIndex--;
-        if (this._secondHandWeapon)
-            realIndex--;
-        weapon = this._weapons[realIndex];
-    }
-    return weapon;
-};
-// Getting the current selected weapon
-Window_TacticsWeapons.prototype.item = function () {
-    return this.weaponFromIndex(this.index());
-};
-Window_TacticsWeapons.prototype.select = function (index) {
-    this._index = index;
-    if (this._index >= 0) {
-        this.callHandler("show_weapon_details");
-    }
-    this._stayCount = 0;
-    this.ensureCursorVisible();
-    this.updateCursor();
-    this.callUpdateHelp();
-};
-Window_TacticsWeapons.prototype.processOk = function () {
-    if (this.isCurrentItemEnabled()) {
-        this.playOkSound();
-        this.updateInputData();
-        this.callOkHandler();
-    }
-    else {
-        this.playBuzzerSound();
-    }
-};
-// #endregion =========================== Window_TacticsWeapons ============================== //
+// #endregion =========================== Window_TacticsWeaponList ============================== //
 // ============================== //
 // #region ============================== Window_Base ============================== //
 //-----------------------------------------------------------------------------
@@ -5678,22 +5718,20 @@ function Window_TacticsCommand() {
     this.initialize.apply(this, arguments);
 }
 Window_TacticsCommand.IMAGE_CACHE_RID = 'battleCommand';
-Window_TacticsCommand.X_POS = 368;
-Window_TacticsCommand.Y_POS = 467;
-Window_TacticsCommand.EXTENDED_WIDTH = 220;
 Window_TacticsCommand.TEXT_MAX_WIDTH = 150;
-Window_TacticsCommand.ICON_NAMES = ['icon_battleCommand_move', 'icon_battleCommand_action', 'icon_battleCommand_lastUsed', 'icon_battleCommand_wait'];
+// TODO dedicated momentum icon: an existing icon is used as a placeholder
+Window_TacticsCommand.ICON_NAMES = ['icon_battleCommand_move', 'icon_battleCommand_action', 'icon_battleCommand_run', 'icon_battleCommand_lastUsed', 'icon_battleCommand_wait'];
 Window_TacticsCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsCommand.prototype.constructor = Window_TacticsCommand;
 Window_TacticsCommand.prototype.initialize = function () {
     Window_TacticsCommandBase.prototype.initialize.call(this);
-    this.loadIcons();
 };
 Window_TacticsCommand.prototype.makeCommandList = function () {
     if (this._actor) {
         this.addMoveCommand();
         this.addActionCommand();
         this.addMomentumCommand();
+        this.addRecentCommand();
         this.addWaitCommand();
     }
 };
@@ -5706,20 +5744,15 @@ Window_TacticsCommand.prototype.addActionCommand = function () {
 Window_TacticsCommand.prototype.addMomentumCommand = function () {
     this.addCommand(TEW.COMBAT.SYSTEM.momentum, TEW.COMBAT.SYSTEM.momentum, BattleManager.canUseMomentumAction());
 };
+// Last commands used by the actor
+Window_TacticsCommand.prototype.addRecentCommand = function () {
+    this.addCommand(TEW.COMBAT.SYSTEM.recent, TEW.COMBAT.SYSTEM.recent, this._actor.recentBattleCommands().length > 0);
+};
 Window_TacticsCommand.prototype.addWaitCommand = function () {
     this.addCommand(TEW.COMBAT.SYSTEM.wait, TEW.COMBAT.SYSTEM.wait, true);
 };
-Window_TacticsCommand.prototype.xPos = function () {
-    return Window_TacticsCommand.X_POS;
-};
-Window_TacticsCommand.prototype.yPos = function () {
-    return Window_TacticsCommand.Y_POS;
-};
 Window_TacticsCommand.prototype.textMaxWidth = function () {
     return Window_TacticsCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsCommand.prototype.extendedWidth = function () {
-    return Window_TacticsCommand.EXTENDED_WIDTH;
 };
 Window_TacticsCommand.prototype.imageCacheRid = function () {
     return Window_TacticsCommand.IMAGE_CACHE_RID;
@@ -6607,36 +6640,22 @@ Spriteset_Tactics.prototype.isEffecting = function () {
 // #endregion =========================== Spriteset_Tactics ============================== //
 // ============================== //
 // #region ============================== backgrounds ============================== //
-Window_TacticsCommand.prototype.windowWidth = function () {
-    return 220;
+// Battle menus: a command line is LINE_HEIGHT tall, with BG_PADDING around the commands.
+// Up to MAX_VISIBLE_LINES commands are displayed, more are scrolled.
+Window_TacticsCommandBase.prototype.windowWidth = function () {
+    return this.extendedWidth();
 };
-Window_TacticsCommand.prototype.windowHeight = function () {
-    return 244;
+Window_TacticsCommandBase.prototype.windowHeight = function () {
+    return this.visibleLines() * Window_TacticsCommandBase.LINE_HEIGHT + 2 * Window_TacticsCommandBase.BG_PADDING;
 };
-Window_TacticsActionCommand.prototype.windowWidth = function () {
-    return 235;
+// Icon slot + text
+Window_TacticsCommandBase.prototype.extendedWidth = function () {
+    return Window_TacticsCommandBase.ICON_SLOT_WIDTH + this.textMaxWidth() + 2 * Window_TacticsCommandBase.BG_PADDING;
 };
-Window_TacticsActionCommand.prototype.windowHeight = function () {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsMoveCommand.prototype.windowWidth = function () {
-    return 235;
-};
-Window_TacticsMoveCommand.prototype.windowHeight = function () {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellList.prototype.windowHeight = function () {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellDetails.prototype.windowHeight = function () {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellList.prototype.windowWidth = function () {
-    return 540; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellDetails.prototype.windowWidth = function () {
-    return 340; // 4 * line height + 2 * text padding + 2 * bg padding
-};
+// Battle menus panels are drawn by Scene_Battle from this frame, stretched to each menu window (9-slice)
+Window_TacticsCommandBase.FRAME_IMAGE = 'bg_battle_command1';
+Window_TacticsCommandBase.FRAME_RECT = { x: 368, y: 467, width: 220, height: 244 };
+Window_TacticsCommandBase.FRAME_BORDER = 13; // = BG_PADDING
 Window_BattleMessage.prototype.backgroundImageName = function () {
     return 'bg_battleMessage';
 };
@@ -6680,14 +6699,59 @@ Scene_Battle.prototype.createSpriteset = function () {
     this._spriteset = new Spriteset_Tactics();
     this.addChild(this._spriteset);
 };
+/**
+ * Battle menus panels, drawn under the window layer (see updateBackground)
+ */
 Scene_Battle.prototype.createBackground = function () {
-    this._background = new Sprite(ImageManager.loadSystem('bg_battle_command1'));
+    this._menuFrame = ImageManager.loadSystem(Window_TacticsCommandBase.FRAME_IMAGE);
+    this._background = new Sprite(new Bitmap(Graphics.boxWidth, Graphics.boxHeight));
+    this._backgroundSignature = '';
     this.addChildAt(this._background, this.getChildIndex(this._windowLayer));
 };
-Scene_Battle.prototype.changeBackground = function (commandLevel = 0) {
-    this.removeChildAt(this.getChildIndex(this._background));
-    this._background = new Sprite(ImageManager.loadSystem(commandLevel === 0 ? 'bg_battle' : ('bg_battle_command' + commandLevel)));
-    this.addChildAt(this._background, this.getChildIndex(this._windowLayer));
+/**
+ * Draw a panel behind every open battle menu, following the windows' size, position and opening animation.
+ * Only redrawn when a panel changes.
+ */
+Scene_Battle.prototype.updateBackground = function () {
+    if (!this._background || !this._menuFrame.isReady()) {
+        return;
+    }
+    const panels = this._commandWindows
+        .filter((window) => window.visible && window.openness > 0)
+        .map((window) => {
+        const height = Math.floor(window.height * window.openness / 255);
+        return { x: window.x, y: window.y + Math.floor((window.height - height) / 2), width: window.width, height };
+    });
+    const signature = JSON.stringify(panels);
+    if (signature !== this._backgroundSignature) {
+        this._backgroundSignature = signature;
+        const bitmap = this._background.bitmap;
+        bitmap.clear();
+        panels.forEach(panel => this.drawMenuPanel(bitmap, panel));
+    }
+};
+/**
+ * 9-slice of the menu frame: corners are kept, borders and center are stretched
+ */
+Scene_Battle.prototype.drawMenuPanel = function (bitmap, panel) {
+    const source = Window_TacticsCommandBase.FRAME_RECT;
+    const border = Window_TacticsCommandBase.FRAME_BORDER;
+    const destBorder = Math.min(border, Math.floor(panel.width / 2), Math.floor(panel.height / 2));
+    const sourceX = [source.x, source.x + border, source.x + source.width - border];
+    const sourceY = [source.y, source.y + border, source.y + source.height - border];
+    const sourceWidth = [border, source.width - 2 * border, border];
+    const sourceHeight = [border, source.height - 2 * border, border];
+    const destX = [panel.x, panel.x + destBorder, panel.x + panel.width - destBorder];
+    const destY = [panel.y, panel.y + destBorder, panel.y + panel.height - destBorder];
+    const destWidth = [destBorder, panel.width - 2 * destBorder, destBorder];
+    const destHeight = [destBorder, panel.height - 2 * destBorder, destBorder];
+    for (let column = 0; column < 3; column++) {
+        for (let row = 0; row < 3; row++) {
+            if (destWidth[column] > 0 && destHeight[row] > 0) {
+                bitmap.blt(this._menuFrame, sourceX[column], sourceY[row], sourceWidth[column], sourceHeight[row], destX[column], destY[row], destWidth[column], destHeight[row]);
+            }
+        }
+    }
 };
 Scene_Battle.prototype.createAllWindows = function () {
     this.createLogWindow();
@@ -6697,12 +6761,22 @@ Scene_Battle.prototype.createAllWindows = function () {
     this.createMoveCommandWindow();
     this.createActionCommandWindow();
     this.createMomentumCommandWindow();
-    this.createWeaponCommandWindow();
+    this.createRecentCommandWindow();
     this.createWeaponListWindow();
-    this.createWeaponDetailsWindow();
+    this.createSpellCommandWindow();
     this.createSpellListWindow();
-    this.createSpellDetailsWindow();
     this.createTurnOrderWindow();
+    // Battle menus, from the main menu to the deepest sub-menus
+    this._commandWindows = [
+        this._tacticsCommandWindow,
+        this._moveCommandWindow,
+        this._actionCommandWindow,
+        this._momentumCommandWindow,
+        this._recentCommandWindow,
+        this._weaponListWindow,
+        this._spellCommandWindow,
+        this._spellListWindow
+    ];
 };
 Scene_Battle.prototype.createLogWindow = function () {
     // this._logWindow = new Window_BattleLog();
@@ -6729,6 +6803,7 @@ Scene_Battle.prototype.createActorCommandWindow = function () {
     this._tacticsCommandWindow.setHandler(TEW.COMBAT.SYSTEM.move, this.commandMove.bind(this));
     this._tacticsCommandWindow.setHandler(TEW.COMBAT.SYSTEM.action, this.commandAction.bind(this));
     this._tacticsCommandWindow.setHandler(TEW.COMBAT.SYSTEM.momentum, this.commandMomentum.bind(this));
+    this._tacticsCommandWindow.setHandler(TEW.COMBAT.SYSTEM.recent, this.commandRecent.bind(this));
     this._tacticsCommandWindow.setHandler(TEW.COMBAT.SYSTEM.wait, this.commandWait.bind(this));
     this.addWindow(this._tacticsCommandWindow);
 };
@@ -6741,31 +6816,25 @@ Scene_Battle.prototype.createMoveCommandWindow = function () {
     this._moveCommandWindow.setHandler(TEW.COMBAT.SYSTEM.moveWalk, this.commandWalk.bind(this));
     this._moveCommandWindow.setHandler(TEW.COMBAT.SYSTEM.moveRun, this.commandRun.bind(this));
     this._moveCommandWindow.setHandler(TEW.COMBAT.SYSTEM.moveCharge, this.commandCharge.bind(this));
-    this._moveCommandWindow.setHandler(TEW.COMBAT.SYSTEM.moveSwitchWeapon, this.commandSwitchWeapon.bind(this));
+    this._moveCommandWindow.setHandler(TEW.COMBAT.SYSTEM.moveSwitchWeapon, () => this.commandSwitchWeapon(this._moveCommandWindow));
     this._moveCommandWindow.setHandler('cancel', () => {
         $gameMap.clearTiles();
         BattleManager.previewMoveOption(1 /* BattleOption.WALK */);
         $gameMap.clearTiles();
-        this._tacticsCommandWindow.extend();
-        this._tacticsCommandWindow.activate();
-        this._moveCommandWindow.deactivate();
-        this._moveCommandWindow.hide();
-        this.changeBackground(1);
+        this.closeSubMenu(this._moveCommandWindow);
     });
     this.addWindow(this._moveCommandWindow);
 };
 Scene_Battle.prototype.createActionCommandWindow = function () {
     this._actionCommandWindow = new Window_TacticsActionCommand();
     this._actionCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionAttack, this.commandAttack.bind(this));
+    this._actionCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionReload, this.commandReload.bind(this));
     this._actionCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionSpell, this.commandSpell.bind(this));
-    this._actionCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionChannelling, this.commandChannelling.bind(this));
+    // Skills and Use item: TODO, the commands are disabled for now
+    this._actionCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionDefend, this.commandDefend.bind(this));
     this._actionCommandWindow.setHandler('cancel', () => {
         $gameMap.clearTiles();
-        this._tacticsCommandWindow.extend();
-        this._tacticsCommandWindow.activate();
-        this._actionCommandWindow.deactivate();
-        this._actionCommandWindow.hide();
-        this.changeBackground(1);
+        this.closeSubMenu(this._actionCommandWindow);
     });
     this.addWindow(this._actionCommandWindow);
 };
@@ -6776,74 +6845,37 @@ Scene_Battle.prototype.createMomentumCommandWindow = function () {
     // Disengage: TODO, the command is disabled for now
     this._momentumCommandWindow.setHandler('cancel', () => {
         $gameMap.clearTiles();
-        this._tacticsCommandWindow.extend();
-        this._tacticsCommandWindow.activate();
-        this._momentumCommandWindow.deactivate();
-        this._momentumCommandWindow.hide();
-        this.changeBackground(1);
+        this.closeSubMenu(this._momentumCommandWindow);
     });
     this.addWindow(this._momentumCommandWindow);
 };
-Scene_Battle.prototype.createWeaponCommandWindow = function () {
-    this._weaponsCommandWindow = new Window_TacticsWeaponCommand();
-    this._weaponsCommandWindow.setHandler('cancel', () => {
-        this._weaponsCommandWindow.deactivate();
-        this._weaponsCommandWindow.deselect();
-        this._weaponsWindow.refresh();
-        this._weaponsWindow.activate();
+Scene_Battle.prototype.createRecentCommandWindow = function () {
+    this._recentCommandWindow = new Window_TacticsLastUsedCommand();
+    this._recentCommandWindow.setHandler(Window_TacticsLastUsedCommand.SYMBOL, this.commandRecentEntry.bind(this));
+    this._recentCommandWindow.setHandler('cancel', () => {
+        $gameMap.clearTiles();
+        this.closeSubMenu(this._recentCommandWindow);
     });
-    this._weaponsCommandWindow.setHandler('inventory_weapon_equip', this.equipWeapon.bind(this));
-    this._weaponsCommandWindow.setHandler('inventory_weapon_unequip', this.unequipWeapon.bind(this));
-    this._weaponsCommandWindow.hide();
-    this.addWindow(this._weaponsCommandWindow);
+    this.addWindow(this._recentCommandWindow);
 };
 Scene_Battle.prototype.createWeaponListWindow = function () {
-    this._weaponsWindow = new Window_TacticsWeapons();
-    this._weaponsWindow.setHandler('cancel', () => {
-        this._moveCommandWindow.activate();
-        this._weaponsWindow.close();
-        this._weaponDetailsWindow.close();
-        this._weaponsCommandWindow.close();
-        this._moveCommandWindow.refresh();
-        this._moveCommandWindow.select(0);
-    });
-    this._weaponsWindow.setHandler('ok', () => {
-        this.activateCommandWindowWeapon();
-    });
-    this._weaponsWindow.hide();
-    this.addWindow(this._weaponsWindow);
+    this._weaponListWindow = new Window_TacticsWeaponList();
+    this._weaponListWindow.setHandler(Window_TacticsWeaponList.SYMBOL, this.onWeaponOk.bind(this));
+    this._weaponListWindow.setHandler('cancel', () => this.closeSubMenu(this._weaponListWindow));
+    this.addWindow(this._weaponListWindow);
 };
-Scene_Battle.prototype.createWeaponDetailsWindow = function () {
-    this._weaponDetailsWindow = new Window_TacticsWeaponDetails(this._weaponsCommandWindow.fittingHeight(this._weaponsCommandWindow._actionsNumber));
-    this._weaponsWindow.setHandler('show_weapon_details', () => {
-        this.showWeaponDetails();
-    });
-    this._weaponDetailsWindow.hide();
-    this.addWindow(this._weaponDetailsWindow);
+Scene_Battle.prototype.createSpellCommandWindow = function () {
+    this._spellCommandWindow = new Window_TacticsSpellCommand();
+    this._spellCommandWindow.setHandler(TEW.COMBAT.SYSTEM.actionChannelling, this.commandChannelling.bind(this));
+    this._spellCommandWindow.setHandler(Window_TacticsSpellCommand.DOMAIN_SYMBOL, this.commandSpellDomain.bind(this));
+    this._spellCommandWindow.setHandler('cancel', () => this.closeSubMenu(this._spellCommandWindow));
+    this.addWindow(this._spellCommandWindow);
 };
 Scene_Battle.prototype.createSpellListWindow = function () {
-    this._windowSpellList = new Window_TacticsSpellList();
-    this._windowSpellList.setHandler('cancel', () => {
-        this._actionCommandWindow.activate();
-        this._windowSpellList.close();
-        this._windowSpellDetails.close();
-        this._actionCommandWindow.refresh();
-        this._actionCommandWindow.select(1);
-    });
-    this._windowSpellList.setHandler('ok', () => {
-        this._windowSpellList.deactivate();
-        this.onSpellOk();
-    });
-    this._windowSpellList.hide();
-    this.addWindow(this._windowSpellList);
-};
-Scene_Battle.prototype.createSpellDetailsWindow = function () {
-    this._windowSpellDetails = new Window_TacticsSpellDetails();
-    this._windowSpellList.setHandler('show_spell_details', () => {
-        this.showSpellDetails();
-    });
-    this._windowSpellDetails.hide();
-    this.addWindow(this._windowSpellDetails);
+    this._spellListWindow = new Window_TacticsSpellList();
+    this._spellListWindow.setHandler(Window_TacticsSpellList.SYMBOL, this.onSpellOk.bind(this));
+    this._spellListWindow.setHandler('cancel', () => this.closeSubMenu(this._spellListWindow));
+    this.addWindow(this._spellListWindow);
 };
 Scene_Battle.prototype.createTurnOrderWindow = function () {
     this._turnOrderWindow = new Window_TurnOrder();
@@ -6851,58 +6883,30 @@ Scene_Battle.prototype.createTurnOrderWindow = function () {
     this._turnOrderWindow.show();
     this.addWindow(this._turnOrderWindow);
 };
-Scene_Battle.prototype.activateCommandWindowWeapon = function () {
-    if (this._weaponsWindow.isOpenAndActive() && this._weaponsWindow.index() >= 0) {
-        this._weaponsCommandWindow.activate();
-        this._weaponsWindow.deactivate();
-        this._weaponsCommandWindow.show();
-        this._weaponsCommandWindow.select(0);
-    }
+// ----------------------
+// Battle menus navigation
+// ----------------------
+/**
+ * Open a sub-menu at the right of its collapsed parent menu. Cancelling the sub-menu goes back to that parent.
+ */
+Scene_Battle.prototype.openSubMenu = function (parent, subMenu) {
+    subMenu._parentMenu = parent;
+    parent.deactivate();
+    parent.collapse();
+    subMenu.extend();
+    subMenu.setActor(BattleManager.actor());
+    subMenu.show();
 };
-Scene_Battle.prototype.showWeaponDetails = function () {
-    const weapon = this._weaponsWindow.weaponFromIndex(this._weaponsWindow.index());
-    if (weapon) {
-        this._weaponDetailsWindow._weapon = weapon;
-        this._weaponsCommandWindow.refreshCommand(this._actor, weapon.equipIndex);
-        this._weaponDetailsWindow.refresh();
+Scene_Battle.prototype.closeSubMenu = function (subMenu) {
+    const parent = subMenu._parentMenu || this._tacticsCommandWindow;
+    subMenu.deactivate();
+    subMenu.close();
+    parent.extend();
+    parent.refresh();
+    parent.activate();
+    if (parent === this._tacticsCommandWindow) {
+        this._actorWindow.show();
     }
-    else {
-        this._weaponDetailsWindow.clear();
-        this._weaponsCommandWindow.clear();
-    }
-};
-Scene_Battle.prototype.showSpellDetails = function () {
-    this._windowSpellDetails._spell = this._windowSpellList.item();
-    this._windowSpellDetails.refresh();
-};
-Scene_Battle.prototype.equipWeapon = function () {
-    const weapon = this._weaponsWindow.item();
-    if (weapon.group === 5 /* WeaponGroup.PARRY */
-        || weapon.qualities.some((quality) => quality === "Shield" /* WeaponQuality.SHIELD_1 */
-            || quality === "Shield II" /* WeaponQuality.SHIELD_2 */
-            || quality === "Shield III" /* WeaponQuality.SHIELD_3 */
-            || quality === "Shield IV" /* WeaponQuality.SHIELD_4 */
-            || quality === "Shield V" /* WeaponQuality.SHIELD_5 */)) {
-        BattleManager.actor().unequipSecondHand();
-        BattleManager.actor().equipSecondHand(weapon.equipIndex);
-    }
-    else {
-        BattleManager.actor().unequipMainHand();
-        BattleManager.actor().equipMainHand(weapon.equipIndex);
-    }
-    this._weaponsWindow.syncActor();
-    this._weaponsCommandWindow.callHandler('cancel');
-};
-Scene_Battle.prototype.unequipWeapon = function () {
-    const weaponIndex = this._weaponsWindow.index();
-    if (weaponIndex === 0) {
-        BattleManager.actor().unequipMainHand();
-    }
-    else if (weaponIndex === 1) {
-        BattleManager.actor().unequipSecondHand();
-    }
-    this._weaponsWindow.syncActor();
-    this._weaponsCommandWindow.callHandler('cancel');
 };
 Scene_Battle.prototype.start = function () {
     $gameSwitches.setValue(TEW.COMBAT.SYSTEM.battleStartId, true);
@@ -6928,6 +6932,7 @@ Scene_Battle.prototype.loadFacesetEnemy = function () {
 };
 Scene_Battle.prototype.update = function () {
     this.updateDestination();
+    this.updateBackground();
     var active = this.isActive();
     $gameMap.update(active);
     $gameTimer.update(active);
@@ -6967,31 +6972,24 @@ Scene_Battle.prototype.isBusy = function () {
         Scene_Base.prototype.isBusy.call(this) || $gameSelector.isBusy());
 };
 Scene_Battle.prototype.isAnyInputWindowActive = function () {
-    return (this._tacticsCommandWindow.active ||
-        this._moveCommandWindow.active ||
-        this._actionCommandWindow.active ||
-        this._momentumCommandWindow.active ||
-        this._weaponsWindow.active ||
-        this._weaponsCommandWindow.active ||
-        this._windowSpellList.active);
+    return this._commandWindows.some((window) => window.active);
 };
 Scene_Battle.prototype.startActorCommandSelection = function () {
     this._actorWindow.show();
-    this._tacticsCommandWindow.setActor(BattleManager.actor());
     this._tacticsCommandWindow.extend();
-    this.changeBackground(1);
+    this._tacticsCommandWindow.setActor(BattleManager.actor());
 };
-Scene_Battle.prototype.commandMove = function () {
+/**
+ * Open a sub-menu of the main battle menu
+ */
+Scene_Battle.prototype.openMainSubMenu = function (subMenu) {
     this._actorWindow.hide();
-    this._moveCommandWindow.setActor(BattleManager.actor());
-    this._moveCommandWindow.refresh();
-    this.changeBackground(2);
-    this._moveCommandWindow.show();
-    this._tacticsCommandWindow.deactivate();
-    this._tacticsCommandWindow.collapse();
-    this._moveCommandWindow.activate();
+    this.openSubMenu(this._tacticsCommandWindow, subMenu);
     $gameSelector.performTransfer(BattleManager._subject.x, BattleManager._subject.y);
     BattleManager.refreshMoveTiles();
+};
+Scene_Battle.prototype.commandMove = function () {
+    this.openMainSubMenu(this._moveCommandWindow);
 };
 // Move and action points are spent when the decision is executed, so cancelling a target selection costs nothing
 Scene_Battle.prototype.commandWalk = function () {
@@ -7028,120 +7026,101 @@ Scene_Battle.prototype.startTargetting = function (decision, modifiers = {}) {
     BattleManager.startTargetting(decision, modifiers);
 };
 Scene_Battle.prototype.closeCommandWindows = function () {
-    this.changeBackground();
-    this._windowSpellList.close();
-    this._windowSpellDetails.close();
-    this._moveCommandWindow.close();
-    this._moveCommandWindow.deactivate();
-    this._actionCommandWindow.close();
-    this._actionCommandWindow.deactivate();
-    this._momentumCommandWindow.close();
-    this._momentumCommandWindow.deactivate();
-    this._tacticsCommandWindow.close();
-    this._tacticsCommandWindow.deactivate();
+    this._commandWindows.forEach((window) => {
+        window.close();
+        window.deactivate();
+    });
 };
-Scene_Battle.prototype.commandSwitchWeapon = function () {
-    // Spend a movement if possible or spend an action to move
-    if (!BattleManager.canActOrMove()) {
-        SoundManager.playCancel();
+/**
+ * Weapons list, opened from the Move menu or the Recent menu
+ */
+Scene_Battle.prototype.commandSwitchWeapon = function (parent) {
+    if (BattleManager.canSwitchWeapons()) {
+        this.openSubMenu(parent, this._weaponListWindow);
     }
     else {
-        if (BattleManager.canMove()) {
-            BattleManager.spendMove();
-        }
-        else {
-            BattleManager.spendAction();
-        }
-        this._weaponsWindow.open();
-        this._weaponDetailsWindow.open();
-        this._weaponsCommandWindow.open();
-        this._weaponsWindow.setActor(BattleManager.actor());
-        this._weaponsWindow.select(0);
-        this._weaponDetailsWindow.refresh();
-        this._weaponsCommandWindow.refresh();
-        this._weaponsWindow.show();
-        this._weaponDetailsWindow.show();
-        this._weaponsCommandWindow.show();
-        this._weaponsWindow.activate();
-        this._moveCommandWindow.deactivate();
+        SoundManager.playBuzzer();
+        parent.activate();
     }
 };
+/**
+ * A move point (or an action point) is spent only when the weapon is actually equipped (see Game_Action.applySwitchWeapons)
+ */
+Scene_Battle.prototype.onWeaponOk = function () {
+    const weapon = this._weaponListWindow.currentExt();
+    this.closeCommandWindows();
+    BattleManager.executeDecision({ initiator: BattleManager.actor(), option: 5 /* BattleOption.SWITCH_WEAPONS */, target: undefined, weapon });
+};
 Scene_Battle.prototype.commandWait = function () {
-    this.changeBackground();
-    this._tacticsCommandWindow.close();
-    this._tacticsCommandWindow.deactivate();
+    this.closeCommandWindows();
     BattleManager.executeDecision({ initiator: BattleManager.actor(), option: 0 /* BattleOption.WAIT */, target: undefined });
 };
 Scene_Battle.prototype.commandAction = function () {
-    this._actorWindow.hide();
-    this._actionCommandWindow.setActor(BattleManager.actor());
-    this._actionCommandWindow.refresh();
-    this.changeBackground(2);
-    this._actionCommandWindow.show();
-    this._actionCommandWindow.activate();
-    this._tacticsCommandWindow.deactivate();
-    this._tacticsCommandWindow.collapse();
-    $gameSelector.performTransfer(BattleManager._subject.x, BattleManager._subject.y);
-    BattleManager.refreshMoveTiles();
+    this.openMainSubMenu(this._actionCommandWindow);
 };
 /**
- * Attack with the main hand weapon. An unloaded reloadable weapon is reloaded instead (TODO dedicated reload command)
+ * Attack with the main hand weapon. An empty reloadable weapon has to be reloaded first.
  */
 Scene_Battle.prototype.commandAttack = function () {
     const actor = BattleManager.actor();
-    const equipped = actor.equippedWeapon();
-    const rangedWeapon = TEW.DATABASE.WEAPONS.RANGED_SET[equipped.id];
-    if (rangedWeapon && equipped.isReloadable && equipped.ammo <= 0) {
-        this.changeBackground();
-        this._actionCommandWindow.close();
-        this._actionCommandWindow.deactivate();
-        this._tacticsCommandWindow.close();
-        this._tacticsCommandWindow.deactivate();
-        BattleManager.executeDecision({ initiator: actor, option: 10 /* BattleOption.RELOAD */, target: undefined, weapon: rangedWeapon });
+    if (actor.needsReload()) {
+        this.commandReload();
         return;
     }
+    const equipped = actor.equippedWeapon();
+    const rangedWeapon = TEW.DATABASE.WEAPONS.RANGED_SET[equipped.id];
     this.startTargetting({
         option: rangedWeapon ? 7 /* BattleOption.RANGED_ATTACK */ : 6 /* BattleOption.MELEE_ATTACK */,
         weapon: rangedWeapon || TEW.DATABASE.WEAPONS.MELEE_SET[equipped.id]
     });
 };
+/**
+ * Reload the main hand weapon. Without ammunition, a message is displayed and nothing is spent.
+ */
+Scene_Battle.prototype.commandReload = function () {
+    const actor = BattleManager.actor();
+    const weapon = actor.reloadableWeapon();
+    this.closeCommandWindows();
+    if (!weapon) {
+        return;
+    }
+    if (!actor.hasAmmoFor(weapon)) {
+        // The battle menu opens again once the message is closed
+        SoundManager.playBuzzer();
+        BattleManager.displayMessage(TEW.COMBAT.SYSTEM.reloadNoAmmoMessage.format(actor.name(), weapon.name));
+        return;
+    }
+    BattleManager.executeDecision({ initiator: actor, option: 11 /* BattleOption.RELOAD */, target: undefined, weapon });
+};
+/**
+ * TODO defensive effect, only spends an action point for now
+ */
+Scene_Battle.prototype.commandDefend = function () {
+    this.closeCommandWindows();
+    BattleManager.executeDecision({ initiator: BattleManager.actor(), option: 13 /* BattleOption.DEFEND */, target: undefined });
+};
+/**
+ * Spells menu: Channelling and the caster's spell domains
+ */
 Scene_Battle.prototype.commandSpell = function () {
-    this.changeBackground(3); // bg_battle_commandSpell.png does not exist, which stopped the game
-    this._windowSpellList.setActor(BattleManager.actor());
-    this._actionCommandWindow.deactivate();
-    this._windowSpellList.open();
-    this._windowSpellList.activate();
-    this._windowSpellList.select(0); // TODO keep previous spell selection ? Last selected spell is stored in actor data
-    this._windowSpellList.show();
-    this._windowSpellDetails.open();
-    this._windowSpellDetails.activate();
-    this._windowSpellDetails.show();
+    this.openSubMenu(this._actionCommandWindow, this._spellCommandWindow);
+};
+Scene_Battle.prototype.commandSpellDomain = function () {
+    this._spellListWindow.setDomainGroup(this._spellCommandWindow.currentExt());
+    this.openSubMenu(this._spellCommandWindow, this._spellListWindow);
 };
 Scene_Battle.prototype.commandChannelling = function () {
-    this.changeBackground();
-    this._actionCommandWindow.close();
-    this._tacticsCommandWindow.close();
-    // TODO animation + sound
-    BattleManager.actor().doChannelling();
-    BattleManager.endAction();
+    this.closeCommandWindows();
+    BattleManager.executeDecision({ initiator: BattleManager.actor(), option: 9 /* BattleOption.CHANNELLING */, target: undefined });
 };
 Scene_Battle.prototype.commandMomentum = function () {
-    this._actorWindow.hide();
-    this._momentumCommandWindow.setActor(BattleManager.actor());
-    this._momentumCommandWindow.refresh();
-    this.changeBackground(2);
-    this._momentumCommandWindow.show();
-    this._momentumCommandWindow.activate();
-    this._tacticsCommandWindow.deactivate();
-    this._tacticsCommandWindow.collapse();
-    $gameSelector.performTransfer(BattleManager._subject.x, BattleManager._subject.y);
-    BattleManager.refreshMoveTiles();
+    this.openMainSubMenu(this._momentumCommandWindow);
 };
 /**
  * Free action: lose momentum to grant it to an ally on a successful Leadership test
  */
 Scene_Battle.prototype.commandMomentumTransfer = function () {
-    this.startTargetting({ option: 11 /* BattleOption.MOMENTUM_TRANSFER */ });
+    this.startTargetting({ option: 12 /* BattleOption.MOMENTUM_TRANSFER */ });
 };
 /**
  * Free action: lose momentum to attack with the off-hand weapon (or bare fists), once per turn
@@ -7150,9 +7129,62 @@ Scene_Battle.prototype.commandMomentumOffHandAttack = function () {
     this.startTargetting({ option: 6 /* BattleOption.MELEE_ATTACK */, weapon: BattleManager.actor().offHandWeapon() }, { momentumAction: MomentumAction.OFF_HAND_ATTACK });
 };
 Scene_Battle.prototype.onSpellOk = function () {
-    const spellId = this._windowSpellList.item();
+    this.castSpell(this._spellListWindow.currentExt());
+};
+Scene_Battle.prototype.castSpell = function (spellId) {
     BattleManager.actor().setLastSpell(spellId);
     this.startTargetting({ option: 8 /* BattleOption.USE_SPELL */, spell: TEW.DATABASE.SPELLS.SET[spellId] });
+};
+// ----------------------
+// Recent menu
+// ----------------------
+Scene_Battle.prototype.commandRecent = function () {
+    this.openMainSubMenu(this._recentCommandWindow);
+};
+/**
+ * Use a recent command again, as if it was chosen in its own menu
+ */
+Scene_Battle.prototype.commandRecentEntry = function () {
+    const recentCommand = this._recentCommandWindow.currentExt();
+    switch (recentCommand.command) {
+        case "walk" /* BattleCommand.WALK */:
+            this.commandWalk();
+            break;
+        case "run" /* BattleCommand.RUN */:
+            this.commandRun();
+            break;
+        case "charge" /* BattleCommand.CHARGE */:
+            this.commandCharge();
+            break;
+        case "switchWeapons" /* BattleCommand.SWITCH_WEAPONS */:
+            this.commandSwitchWeapon(this._recentCommandWindow);
+            break;
+        case "attack" /* BattleCommand.ATTACK */:
+            this.commandAttack();
+            break;
+        case "reload" /* BattleCommand.RELOAD */:
+            this.commandReload();
+            break;
+        case "spell" /* BattleCommand.SPELL */:
+            this.castSpell(recentCommand.spellId);
+            break;
+        case "channelling" /* BattleCommand.CHANNELLING */:
+            this.commandChannelling();
+            break;
+        case "defend" /* BattleCommand.DEFEND */:
+            this.commandDefend();
+            break;
+        case "momentumTransfer" /* BattleCommand.MOMENTUM_TRANSFER */:
+            this.commandMomentumTransfer();
+            break;
+        case "momentumOffHandAttack" /* BattleCommand.MOMENTUM_OFF_HAND_ATTACK */:
+            this.commandMomentumOffHandAttack();
+            break;
+        default: // Momentum disengage: TODO
+            SoundManager.playBuzzer();
+            this._recentCommandWindow.activate();
+            break;
+    }
 };
 Scene_Battle.prototype.stop = function () {
     Scene_Base.prototype.stop.call(this);

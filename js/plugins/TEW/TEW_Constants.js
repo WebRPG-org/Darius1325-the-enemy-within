@@ -7211,7 +7211,7 @@ TEW.DATABASE.NPCS.UTILITIES.doWalk = (initiator, x, y) => {
 // The initiator reloads its ranged weapon
 TEW.DATABASE.NPCS.UTILITIES.doReload = (initiator) => {
     return {
-        option: 10 /* BattleOption.RELOAD */,
+        option: 11 /* BattleOption.RELOAD */,
         initiator,
     };
 };

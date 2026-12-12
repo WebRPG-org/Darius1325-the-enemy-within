@@ -1,48 +1,28 @@
 // $PluginCompiler TEW_Combat.js 101
 // Compiled after defining windows
 
-import Window_TacticsActionCommand from "./action/Window_TacticsActionCommand";
-import Window_TacticsMoveCommand from "./move/Window_TacticsMoveCommand";
-import Window_TacticsSpellDetails from "./spell/Window_TacticsSpellDetails";
-import Window_TacticsSpellList from "./spell/Window_TacticsSpellList";
+import Window_TacticsCommandBase from "./Window_TacticsCommandBase";
 import Window_BattleMessage from "./Window_BattleMessage";
-import Window_TacticsCommand from "./Window_TacticsCommand";
-import Window_TurnOrder from "./Window_TurnOrder";
 
 // $StartCompilation
-Window_TacticsCommand.prototype.windowWidth = function() {
-    return 220;
+
+// Battle menus: a command line is LINE_HEIGHT tall, with BG_PADDING around the commands.
+// Up to MAX_VISIBLE_LINES commands are displayed, more are scrolled.
+Window_TacticsCommandBase.prototype.windowWidth = function() {
+    return this.extendedWidth();
 };
-Window_TacticsCommand.prototype.windowHeight = function() {
-    return 244;
+Window_TacticsCommandBase.prototype.windowHeight = function() {
+    return this.visibleLines() * Window_TacticsCommandBase.LINE_HEIGHT + 2 * Window_TacticsCommandBase.BG_PADDING;
+};
+// Icon slot + text
+Window_TacticsCommandBase.prototype.extendedWidth = function() {
+    return Window_TacticsCommandBase.ICON_SLOT_WIDTH + this.textMaxWidth() + 2 * Window_TacticsCommandBase.BG_PADDING;
 };
 
-Window_TacticsActionCommand.prototype.windowWidth = function() {
-    return 235;
-};
-Window_TacticsActionCommand.prototype.windowHeight = function() {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-
-Window_TacticsMoveCommand.prototype.windowWidth = function() {
-    return 235;
-};
-Window_TacticsMoveCommand.prototype.windowHeight = function() {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-
-Window_TacticsSpellList.prototype.windowHeight = function() {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellDetails.prototype.windowHeight = function() {
-    return 240; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellList.prototype.windowWidth = function() {
-    return 540; // 4 * line height + 2 * text padding + 2 * bg padding
-};
-Window_TacticsSpellDetails.prototype.windowWidth = function() {
-    return 340; // 4 * line height + 2 * text padding + 2 * bg padding
-};
+// Battle menus panels are drawn by Scene_Battle from this frame, stretched to each menu window (9-slice)
+Window_TacticsCommandBase.FRAME_IMAGE = 'bg_battle_command1';
+Window_TacticsCommandBase.FRAME_RECT = { x: 368, y: 467, width: 220, height: 244 };
+Window_TacticsCommandBase.FRAME_BORDER = 13; // = BG_PADDING
 
 Window_BattleMessage.prototype.backgroundImageName = function() {
     return 'bg_battleMessage';

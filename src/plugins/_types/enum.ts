@@ -255,8 +255,8 @@ export const enum SpellType {
  * are keyed on a wind of magic and named after the lore that wind carries
  */
 export const enum SpellDomain {
-    ARCANE = "Arcane",
     PETTY = "Petty",
+    ARCANE = "Arcane",
     AQSHY = "Fire",
     AZYR = "Heavens",
     CHAMON = "Metal",
@@ -365,9 +365,30 @@ export const enum BattleOption {
     MELEE_ATTACK,
     RANGED_ATTACK,
     USE_SPELL,
+    CHANNELLING,
     USE_ITEM,
     RELOAD,
-    MOMENTUM_TRANSFER // Free action: lose momentum to grant it to an ally on a successful leadership test
+    MOMENTUM_TRANSFER,
+    DEFEND
+}
+
+/**
+ * Battle menu commands that can be repeated from the "Recent" menu (see Game_Actor.registerRecentBattleCommand)
+ * Wait is never registered
+ */
+export const enum BattleCommand {
+    WALK = "walk",
+    RUN = "run",
+    CHARGE = "charge",
+    SWITCH_WEAPONS = "switchWeapons",
+    ATTACK = "attack",
+    RELOAD = "reload",
+    SPELL = "spell",
+    CHANNELLING = "channelling",
+    DEFEND = "defend",
+    MOMENTUM_TRANSFER = "momentumTransfer",
+    MOMENTUM_DISENGAGE = "momentumDisengage",
+    MOMENTUM_OFF_HAND_ATTACK = "momentumOffHandAttack"
 }
 
 export const enum BattleTargetType {

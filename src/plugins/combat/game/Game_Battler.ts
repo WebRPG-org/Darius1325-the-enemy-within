@@ -7,6 +7,7 @@ import { Game_CharacterBase } from "../../../rmmv/objects/Game_CharacterBase";
 import { BattleOption, BattleTargetType, ConditionId } from "../../_types/enum";
 import { BattleDecision } from "../../_types/battlerAI";
 import { MeleeWeapon } from "../../_types/meleeWeapon";
+import { RangedWeapon } from "../../_types/rangedWeapon";
 
 export default interface Game_Battler extends Game_BattlerBase {
     x: number;
@@ -70,6 +71,11 @@ export default interface Game_Battler extends Game_BattlerBase {
     momentumTransferTargets: () => Game_Battler[];
     canTransferMomentumTo: (ally: Game_Battler) => boolean;
     momentumDecision: (allies: Game_Battler[], enemies: Game_Battler[]) => BattleDecision | undefined;
+
+    reloadableWeapon: () => RangedWeapon | undefined;
+    needsReload: () => boolean;
+    hasAmmoFor: (weapon: RangedWeapon) => boolean;
+    hasWeaponToSwitch: () => boolean;
 }
 
 // $StartCompilation
@@ -516,6 +522,42 @@ Game_Battler.prototype.turnTowardCharacter = function(character) {
     this.event().turnTowardCharacter(character)
 };
 
+// ----------------------
+// Weapons
+// ----------------------
+
+/**
+ * Data of the main hand weapon if it has to be reloaded before firing (blackpowder, engineering, crossbow)
+ */
+Game_Battler.prototype.reloadableWeapon = function(): RangedWeapon | undefined {
+    const mainHand = this.mainHand();
+    if (!mainHand || !mainHand.isReloadable) {
+        return undefined;
+    }
+    return TEW.DATABASE.WEAPONS.RANGED_SET[mainHand.id];
+};
+
+/**
+ * Whether the main hand weapon is reloadable and has no ammunition loaded
+ */
+Game_Battler.prototype.needsReload = function() {
+    return !!this.reloadableWeapon() && this.mainHand().ammo <= 0;
+};
+
+/**
+ * Whether the battler carries ammunition accepted by a ranged weapon
+ */
+Game_Battler.prototype.hasAmmoFor = function(weapon: RangedWeapon) {
+    return (weapon.ammunition || []).some(ammoGroup => this.ammoFromGroup(ammoGroup) > 0);
+};
+
+/**
+ * Whether the battler carries a weapon that is not equipped
+ */
+Game_Battler.prototype.hasWeaponToSwitch = function() {
+    return (this._weapons || []).some(weapon => !weapon.isInMainHand && !weapon.isInSecondHand);
+};
+
 /**
  * Channelling test (wfrp5e.pdf p236). Doubles:
  *  - on a success, add an extra Willpower Bonus SL to the pool of power
@@ -538,16 +580,16 @@ Game_Battler.prototype.doChannelling = function() {
                 this._channellingLevel += testResult.sl;
             }
         }
-        $gameMessage.add("You gained " + String(this._channellingLevel - previousChannellingLevel) + " channelling levels.");
+        BattleManager.displayMessage("You gained " + String(this._channellingLevel - previousChannellingLevel) + " channelling levels.");
     } else if (testResult.critical) {
         this._channellingLevel = Math.max(this._channellingLevel - TEW.DICE.roll(10), 0);
         const lostLevels = previousChannellingLevel - this._channellingLevel;
-        $gameMessage.add("You lost " + String(lostLevels) + " channelling levels.");
+        BattleManager.displayMessage("You lost " + String(lostLevels) + " channelling levels.");
         Game_Action.applyMiscast(this, false, lostLevels * TEW.COMBAT.SYSTEM.channellingFumbleMiscastBonus);
     } else {
         this._channellingLevel += testResult.sl;
         this._channellingLevel = Math.max(this._channellingLevel, 0);
-        $gameMessage.add("You lost " + String(previousChannellingLevel - this._channellingLevel) + " channelling levels.");
+        BattleManager.displayMessage("You lost " + String(previousChannellingLevel - this._channellingLevel) + " channelling levels.");
     }
 };
 

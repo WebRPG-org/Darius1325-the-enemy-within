@@ -10,6 +10,7 @@
 // ----------------------
 
 import { BattlerAI } from "./battlerAI";
+import { BattleCommand } from "./enum";
 
 export type Combat = {
     /**
@@ -20,3 +21,15 @@ export type Combat = {
         npc : string,
     }[]
 }
+
+/**
+ * Command used by an actor in battle, displayed in the "Recent" battle menu
+ */
+export type RecentBattleCommand = {
+    command: BattleCommand;
+    /**
+     * Spell cast, for BattleCommand.SPELL
+     * @example "DART"
+     */
+    spellId?: string;
+};

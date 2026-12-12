@@ -1487,6 +1487,11 @@ Game_BattlerBase.prototype.compName = function (compId) {
     }
     return TEW.DATABASE.COMPS.SET[compId].name;
 };
+// Prayers
+Game_BattlerBase.prototype.knownPrayers = function () {
+    // GIGA TODO
+    return [];
+};
 // Inventory
 Game_BattlerBase.prototype.totalEncumberment = function () {
     const itemsWeight = Object.keys(this._items)

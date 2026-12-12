@@ -14,9 +14,6 @@ function Window_TacticsMomentumCommand() {
 }
 
 Window_TacticsMomentumCommand.IMAGE_CACHE_RID = 'battleMomentumCommand';
-Window_TacticsMomentumCommand.X_POS = 458;
-Window_TacticsMomentumCommand.Y_POS = 467;
-Window_TacticsMomentumCommand.EXTENDED_WIDTH = 220;
 Window_TacticsMomentumCommand.TEXT_MAX_WIDTH = 150;
 // TODO dedicated momentum icons: existing icons are used as placeholders
 Window_TacticsMomentumCommand.ICON_NAMES = ['icon_battleCommand_action', 'icon_battleCommand_move', 'icon_battleCommand_attack'];
@@ -36,17 +33,11 @@ Window_TacticsMomentumCommand.prototype.makeCommandList = function() {
     }
 };
 
-Window_TacticsMomentumCommand.prototype.xPos = function() {
-    return Window_TacticsMomentumCommand.X_POS;
-};
-Window_TacticsMomentumCommand.prototype.yPos = function() {
-    return Window_TacticsMomentumCommand.Y_POS;
+Window_TacticsMomentumCommand.prototype.menuLevel = function() {
+    return 1;
 };
 Window_TacticsMomentumCommand.prototype.textMaxWidth = function() {
     return Window_TacticsMomentumCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsMomentumCommand.prototype.extendedWidth = function() {
-    return Window_TacticsMomentumCommand.EXTENDED_WIDTH;
 };
 Window_TacticsMomentumCommand.prototype.imageCacheRid = function() {
     return Window_TacticsMomentumCommand.IMAGE_CACHE_RID;

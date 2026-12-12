@@ -1,9 +1,15 @@
 // $PluginCompiler TEW_Combat.js
 
 import Game_Battler from "./Game_Battler";
+import { RecentBattleCommand } from "../../_types/combat";
 
 export default interface Game_Actor extends Game_Battler {
+    _recentBattleCommands: RecentBattleCommand[];
 
+    setLastSpell: (spellId: string) => void;
+    lastSpellId: () => string | null;
+    recentBattleCommands: () => RecentBattleCommand[];
+    registerRecentBattleCommand: (recentCommand: RecentBattleCommand) => void;
 };
 
 // $StartCompilation
@@ -17,7 +23,7 @@ TEW.MEMORY.gameActorInitMembers = Game_Actor.prototype.initMembers;
 Game_Actor.prototype.initMembers = function() {
     TEW.MEMORY.gameActorInitMembers.call(this);
     this._lastSpell = new Game_Item();
-    this._lastBattleCommands = [];
+    this._recentBattleCommands = [];
 };
 
 Game_Actor.prototype.currentData = function() {
@@ -80,8 +86,13 @@ Game_Actor.prototype.isBattleMember = function() {
     }
 };
 
+// Game_Item.setObject expects an [ID, data] entry for spells
 Game_Actor.prototype.setLastSpell = function(spellId: string) {
-    this._lastSpell.setObject(spellId);
+    this._lastSpell.setObject([spellId, TEW.DATABASE.SPELLS.SET[spellId]]);
+};
+
+Game_Actor.prototype.lastSpellId = function(): string | null {
+    return this._lastSpell && this._lastSpell.isSpell() ? this._lastSpell._itemId : null;
 };
 
 Game_Actor.prototype.onActionEnd = function() {
@@ -103,11 +114,23 @@ Game_Actor.prototype.refresh = function() {
     }
 };
 
-Game_Actor.prototype.updateLastBattleCommands = function(commandName: string, requirement: () => boolean) {
-    this._lastBattleCommands.unshift({ name: commandName, canUse: requirement });
-    if (this._lastBattleCommands.length > 4) { // TODO constant
-        this._lastBattleCommands.pop();
+/**
+ * Last commands used in battle, most recent first (Recent battle menu)
+ */
+Game_Actor.prototype.recentBattleCommands = function(): RecentBattleCommand[] {
+    if (!this._recentBattleCommands) {
+        this._recentBattleCommands = []; // Saves made before the Recent menu existed
     }
+    return this._recentBattleCommands;
+};
+
+/**
+ * A command used again moves back to the top of the list instead of being duplicated
+ */
+Game_Actor.prototype.registerRecentBattleCommand = function(recentCommand: RecentBattleCommand) {
+    const others = this.recentBattleCommands().filter((other: RecentBattleCommand) =>
+        other.command !== recentCommand.command || other.spellId !== recentCommand.spellId);
+    this._recentBattleCommands = [recentCommand, ...others].slice(0, TEW.COMBAT.SYSTEM.recentCommandsMax);
 };
 
 // unused RMMV base function

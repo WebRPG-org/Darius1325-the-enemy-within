@@ -365,13 +365,26 @@ TEW.COMBAT.SYSTEM.moveCharge = 'Charge';
 TEW.COMBAT.SYSTEM.moveSwitchWeapon = 'Switch weapons';
 TEW.COMBAT.SYSTEM.action = 'Action';
 TEW.COMBAT.SYSTEM.actionAttack = 'Attack';
-TEW.COMBAT.SYSTEM.actionSpell = 'Spell';
+TEW.COMBAT.SYSTEM.actionSpell = 'Magick';
+TEW.COMBAT.SYSTEM.actionPrayer = 'Faith';
 TEW.COMBAT.SYSTEM.actionChannelling = 'Channelling';
+TEW.COMBAT.SYSTEM.actionSkills = 'Skills';
+TEW.COMBAT.SYSTEM.actionDefend = 'Defend';
+TEW.COMBAT.SYSTEM.actionUseItem = 'Use item';
+TEW.COMBAT.SYSTEM.actionReload = 'Reload';
+TEW.COMBAT.SYSTEM.spellDomainArcane = 'Arcane';
 TEW.COMBAT.SYSTEM.momentum = 'Momentum';
-TEW.COMBAT.SYSTEM.momentumTransfer = 'Transfer';
+TEW.COMBAT.SYSTEM.momentumTransfer = 'Invigorate';
 TEW.COMBAT.SYSTEM.momentumDisengage = 'Disengage';
 TEW.COMBAT.SYSTEM.momentumOffHandAttack = 'Off-hand attack';
+TEW.COMBAT.SYSTEM.recent = 'Recent';
 TEW.COMBAT.SYSTEM.wait = 'Wait';
+
+// Recent menu: last commands used by an actor (Wait excluded)
+TEW.COMBAT.SYSTEM.recentCommandsMax = 5;
+
+// Reload: %1 is the battler, %2 the weapon
+TEW.COMBAT.SYSTEM.reloadNoAmmoMessage = '%1 has no ammunition left for %2!';
 
 // Momentum (WFRP 5th edition, replaces 4th edition advantages)
 TEW.COMBAT.SYSTEM.momentumTransferComp = 'LEADERSHIP'; // Free action: lose momentum to grant it to an ally on a successful test

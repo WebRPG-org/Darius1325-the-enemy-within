@@ -213,6 +213,19 @@ TEW.COMBAT.getWeaponFromId = (weaponId: string) => {
     return meleeWeapon;
 };
 
+/**
+ * Parry weapons and shields are held in the second hand
+ */
+TEW.COMBAT.isSecondHandWeapon = (weapon: MeleeWeapon | RangedWeapon): boolean => {
+    return weapon.group === WeaponGroup.PARRY
+        || weapon.qualities.some((quality: WeaponQuality) =>
+            quality === WeaponQuality.SHIELD_1
+            || quality === WeaponQuality.SHIELD_2
+            || quality === WeaponQuality.SHIELD_3
+            || quality === WeaponQuality.SHIELD_4
+            || quality === WeaponQuality.SHIELD_5);
+};
+
 TEW.COMBAT.getWeaponReloadLevel = (weaponData: RangedWeapon): number => {
     for (let quality of weaponData.qualities) {
         let reloadLevel: number;

@@ -1,91 +1,70 @@
 // $PluginCompiler TEW_Combat.js
 
 import TEW from "../../../_types/tew";
+import { SpellDomain } from "../../../_types/enum";
 import { Spell } from "../../../_types/spell";
-import Game_Actor from "../../game/Game_Actor";
+import Window_TacticsCommandBase from "../Window_TacticsCommandBase";
 
-// ----------------------
 // $StartCompilation
-// ----------------------
+
+//-----------------------------------------------------------------------------
+// Window_TacticsSpellList
+//
+// Spells of the domain chosen in the Spells window (Window_TacticsSpellCommand)
 
 function Window_TacticsSpellList() {
     this.initialize.apply(this, arguments);
 }
 
-export default Window_TacticsSpellList.prototype = Object.create(Window_Selectable.prototype);
+Window_TacticsSpellList.IMAGE_CACHE_RID = 'battleSpellList';
+Window_TacticsSpellList.TEXT_MAX_WIDTH = 240;
+Window_TacticsSpellList.SYMBOL = 'spell';
+Window_TacticsSpellList.ICON_NAMES = ['icon_battleCommand_spell'];
+
+export default Window_TacticsSpellList.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsSpellList.prototype.constructor = Window_TacticsSpellList;
 
 Window_TacticsSpellList.prototype.initialize = function() {
-    Window_Selectable.prototype.initialize.call(this,
-        440, Graphics.boxHeight - this.windowHeight(),
-        this.windowWidth(), this.windowHeight()
-    );
+    Window_TacticsCommandBase.prototype.initialize.call(this);
+    this._domainGroup = SpellDomain.ARCANE;
 };
 
-Window_TacticsSpellList.prototype.setActor = function(actor: Game_Actor) {
-    if (this._actor !== actor) {
-        this._actor = actor;
-        this.syncActor();
+// To call before setActor
+Window_TacticsSpellList.prototype.setDomainGroup = function(domainGroup: SpellDomain) {
+    this._domainGroup = domainGroup;
+};
+
+/**
+ * Spell commands carry their spell ID as ext
+ */
+Window_TacticsSpellList.prototype.makeCommandList = function() {
+    if (this._actor) {
+        this._actor.knownSpells()
+            .filter((spellId: string) => TEW.DATABASE.SPELLS.SET[spellId].domain === this._domainGroup)
+            .forEach((spellId: string) => {
+                const spell: Spell = TEW.DATABASE.SPELLS.SET[spellId];
+                this.addIconCommand(spell.name, Window_TacticsSpellList.SYMBOL, BattleManager.canAct(), spellId,
+                    'icon_battleCommand_spell');
+            });
     }
 };
 
-Window_TacticsSpellList.prototype.syncActor = function() {
-    console.log(this._actor._spells);
-    this._maxItems = this._actor._spells.length;
-    this.refresh();
-}
-
-Window_TacticsSpellList.prototype.drawAllItems = function() {
-    var topIndex = this.topIndex();
-    console.log(this.maxPageItems());
-    for (var i = 0; i < this.maxPageItems(); i++) {
-        var index = topIndex + i;
-        if (index < this.maxItems()) {
-            this.drawItem(index);
-        }
-    }
+/**
+ * The last spell cast is selected by default
+ */
+Window_TacticsSpellList.prototype.selectLast = function() {
+    this.select(Math.max(this.findExt(this._actor ? this._actor.lastSpellId() : null), 0));
 };
 
-Window_TacticsSpellList.prototype.drawItem = function(index: number) {
-    const normalizedIndex = index - this.topIndex();
-    const x = 160 * (normalizedIndex % this.maxCols()); // TODO constant
-    const y = Math.floor(normalizedIndex / this.maxCols()) * TEW.MENU.LINE_HEIGHT;
-
-    const spell: Spell = TEW.DATABASE.SPELLS.SET[this.spellFromIndex(index)];
-    this.drawText(spell.name, x, y, this.contentsWidth());
+Window_TacticsSpellList.prototype.menuLevel = function() {
+    return 3;
 };
-
-Window_TacticsSpellList.prototype.spellFromIndex = function(index: number) {
-    return this._actor._spells[index];
+Window_TacticsSpellList.prototype.textMaxWidth = function() {
+    return Window_TacticsSpellList.TEXT_MAX_WIDTH;
 };
-
-Window_TacticsSpellList.prototype.item = function() {
-    return this.spellFromIndex(this.index());
-}
-
-Window_TacticsSpellList.prototype.select = function(index: number) {
-    this._index = index;
-    if (this._index >= 0) {
-        this.callHandler("show_spell_details");
-    }
-    this._stayCount = 0;
-    this.ensureCursorVisible();
-    this.updateCursor();
-    this.callUpdateHelp();
+Window_TacticsSpellList.prototype.imageCacheRid = function() {
+    return Window_TacticsSpellList.IMAGE_CACHE_RID;
 };
-
-Window_TacticsSpellList.prototype.processOk = function() {
-    if (this.isCurrentItemEnabled()) {
-        this.playOkSound();
-        this.updateInputData();
-        this.callOkHandler();
-    } else {
-        this.playBuzzerSound();
-    }
+Window_TacticsSpellList.prototype.icons = function() {
+    return Window_TacticsSpellList.ICON_NAMES;
 };
-
-Window_TacticsSpellList.prototype.maxItems = function() {
-    return this._maxItems;
-};
-
-Window_TacticsSpellList.prototype.maxCols = () => 3;

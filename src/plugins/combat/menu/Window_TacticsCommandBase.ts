@@ -22,6 +22,12 @@ Window_TacticsCommandBase.LINE_HEIGHT = 40;
 Window_TacticsCommandBase.ICON_SLOT_WIDTH = 40;
 Window_TacticsCommandBase.FONT_SIZE = 28;
 Window_TacticsCommandBase.BG_PADDING = 13;
+Window_TacticsCommandBase.ICON_OFFSET = 2; // Icons are 36px wide in a 40px slot
+Window_TacticsCommandBase.MAX_VISIBLE_LINES = 5; // More commands are scrolled
+// Menus are anchored at the bottom of the screen, each sub-menu at the right of its collapsed parent menus
+Window_TacticsCommandBase.MENU_X = 368;
+Window_TacticsCommandBase.MENU_BOTTOM = 711;
+Window_TacticsCommandBase.MENU_GAP = 4;
 
 export default Window_TacticsCommandBase.prototype = Object.create(Window_ActorCommand.prototype);
 Window_TacticsCommandBase.prototype.constructor = Window_TacticsCommandBase;
@@ -69,10 +75,40 @@ Window_TacticsCommandBase.prototype.setActor = function(actor) {
     this.open();
 };
 
+/**
+ * The window is resized to its commands (up to MAX_VISIBLE_LINES) and stays anchored at the bottom of the screen
+ */
 Window_TacticsCommandBase.prototype.refresh = function() {
     if (this._actor && this._imagesReady) {
-        Window_ActorCommand.prototype.refresh.call(this);
+        this.clearCommandList();
+        this.makeCommandList();
+        this.move(this.xPos(), this.yPos(), this.width, this.windowHeight());
+        this.createContents();
+        Window_Selectable.prototype.refresh.call(this);
     }
+};
+
+Window_TacticsCommandBase.prototype.visibleLines = function() {
+    const commandCount = this._list ? this.maxItems() : 0; // No command list before Window_Command.initialize
+    return Math.min(Math.max(commandCount, 1), Window_TacticsCommandBase.MAX_VISIBLE_LINES);
+};
+
+/**
+ * Commands can carry their own icon: a system image name (icon) or an IconSet index (iconIndex).
+ * Otherwise icons() gives one system image name per command index.
+ */
+Window_TacticsCommandBase.prototype.addIconCommand = function(name: string, symbol: string, enabled = true, ext = null, icon?: string, iconIndex?: number) {
+    this._list.push({ name, symbol, enabled, ext, icon, iconIndex });
+};
+
+Window_TacticsCommandBase.prototype.commandIcon = function(index: number): string {
+    const command = this._list[index];
+    return (command && command.icon) || this.icons()[index];
+};
+
+Window_TacticsCommandBase.prototype.commandIconIndex = function(index: number): number {
+    const command = this._list[index];
+    return command ? command.iconIndex : undefined;
 };
 
 Window_TacticsCommandBase.prototype.drawAllItems = function() {
@@ -83,34 +119,49 @@ Window_TacticsCommandBase.prototype.drawAllItems = function() {
 };
 
 Window_TacticsCommandBase.prototype.drawItem = function(index: number) {
-    const y = index * Window_TacticsCommandBase.LINE_HEIGHT;
+    const y = this.itemRect(index).y;
+    const isSelected = this._index === index;
 
-    let iconName = this.icons()[index];
-    if (this._index === index) {
-        iconName += '_selected';
+    // Disabled commands are grayed out
+    this.changePaintOpacity(this.isCommandEnabled(index));
+
+    const iconIndex = this.commandIconIndex(index);
+    let iconName = this.commandIcon(index);
+    if (iconIndex !== undefined) {
+        this.drawIcon(iconIndex, Window_TacticsCommandBase.ICON_OFFSET + 2, y + Window_TacticsCommandBase.ICON_OFFSET + 2);
+    } else if (iconName) {
+        if (isSelected) {
+            iconName += '_selected';
+        }
+        // TODO inefficient
+        const bitmap: Bitmap = ImageManager.loadSystem(iconName);
+        if (bitmap.isReady()) {
+            this.contents.blt(bitmap, 0, 0, bitmap.width, bitmap.height,
+                Window_TacticsCommandBase.ICON_OFFSET, y + Window_TacticsCommandBase.ICON_OFFSET);
+        } else {
+            bitmap.addLoadListener(() => this.refresh());
+        }
     }
 
-    const bitmap: Bitmap = ImageManager.loadSystem(iconName);
-    this.contents.blt(bitmap, 0, 0, bitmap.rect.width, bitmap.rect.height, 2, y + 2);
-
     // Extended view
-    console.log('Window_TacticsCommandBase.prototype.drawItem', this._state);
     if (this._state === Window_TacticsCommandBase.STATE_EXTENDED) {
-        let textColor = Window_TacticsCommandBase.TEXT_COLOR;
-        if (this._index === index) {
-            textColor = Window_TacticsCommandBase.SELECTED_TEXT_COLOR;
-        }
-        this.changeTextColor(textColor);
+        this.changeTextColor(isSelected ? Window_TacticsCommandBase.SELECTED_TEXT_COLOR : Window_TacticsCommandBase.TEXT_COLOR);
         this.drawText(this.commandName(index),
-            Window_TacticsCommandBase.LINE_HEIGHT,
+            Window_TacticsCommandBase.ICON_SLOT_WIDTH,
             y, this.textMaxWidth()
         );
     }
+
+    this.changePaintOpacity(true);
+};
+
+Window_TacticsCommandBase.prototype.itemHeight = function() {
+    return Window_TacticsCommandBase.LINE_HEIGHT;
 };
 
 Window_TacticsCommandBase.prototype.itemRect = function(index: number) {
     return new Rectangle(
-        0, index * Window_TacticsCommandBase.LINE_HEIGHT,
+        0, index * Window_TacticsCommandBase.LINE_HEIGHT - this._scrollY,
         Window_TacticsCommandBase.ICON_SLOT_WIDTH + this.textMaxWidth(), Window_TacticsCommandBase.LINE_HEIGHT
     );
 };
@@ -184,16 +235,20 @@ Window_TacticsCommandBase.prototype.close = function() {
     Window_ActorCommand.prototype.close.call(this);
 };
 
-Window_TacticsCommandBase.prototype.xPos = function() {
+/**
+ * Depth in the battle menus: 0 for the main menu, 1 for its sub-menus...
+ */
+Window_TacticsCommandBase.prototype.menuLevel = function() {
     return 0;
+};
+Window_TacticsCommandBase.prototype.xPos = function() {
+    return Window_TacticsCommandBase.MENU_X
+        + this.menuLevel() * (Window_TacticsCommandBase.COLLAPSED_WIDTH + Window_TacticsCommandBase.MENU_GAP);
 };
 Window_TacticsCommandBase.prototype.yPos = function() {
-    return 0;
+    return Window_TacticsCommandBase.MENU_BOTTOM - this.windowHeight();
 };
 Window_TacticsCommandBase.prototype.textMaxWidth = function() {
-    return 0;
-};
-Window_TacticsCommandBase.prototype.extendedWidth = function() {
     return 0;
 };
 Window_TacticsCommandBase.prototype.imageCacheRid = function() {

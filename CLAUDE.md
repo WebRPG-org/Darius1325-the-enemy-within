@@ -23,7 +23,7 @@ The first book of the campaign is ./volume1.pdf ; the core rules of the game are
  - You are working with RPG Maker MV 1.6.2 (referred to as RMMV): the base code is in ./plugins/rpg_*.js files
  - Documentation on base RMMV is available at https://kinoar.github.io/rmmv-doc-web/ should you need it
  - Some unfinished Typescript (or TS) typings for base RMMV classes are situated in ./src/rmmv
- - Our plugins are written with Typescript, under ./src/plugins, and transpiled to Javascript (or JS) under ./plugins/TEW (by ./src/plugin_compiler.sh)
+ - Our plugins are written with Typescript, under ./src/plugins, and transpiled to Javascript (or JS) under ./plugins/TEW (by ./src/plugin_compiler.sh). We will not update Typescript.
  - Each folder in ./src/plugins corresponds to a specific TEW plugin. They are loaded in order: constants, base, menus, combat
  
 2. Compilation
@@ -34,7 +34,7 @@ The first book of the campaign is ./volume1.pdf ; the core rules of the game are
    - Compilation priority should be handled in terms of dependencies: a class inheriting another must be compiled after its parent. The default priority is 100, and Scene_*.ts files for instance are compiled with priority 101 to go after all window definitions.
 
 3. Expanding the codebase
- - Only *.ts files under ./src/** should be modified. *.js files should only be used as reference or for ephemeral tests
+ - Only *.ts files under ./src/** should be modified. *.js files should only be used as reference or for ephemeral tests (outside of the codebase, writing informative files such as .md reports is allowed at root and in ./.claude)
  - Incidentally, to modify/extend a base RMMV class, a TS file matching the class's name should be created (such as ./plugins/menu/Window_Base.ts)
  - Incidentally, to modify a base RMMV function, it should be re-written in the corresponding TS file, which will overload the base function once loaded. If the base function is still needed, it should be stored in TEW.MEMORY. An example here:
  ```

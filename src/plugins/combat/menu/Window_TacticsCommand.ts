@@ -15,19 +15,15 @@ function Window_TacticsCommand() {
 }
 
 Window_TacticsCommand.IMAGE_CACHE_RID = 'battleCommand';
-Window_TacticsCommand.X_POS = 368;
-Window_TacticsCommand.Y_POS = 467;
-Window_TacticsCommand.EXTENDED_WIDTH = 220;
 Window_TacticsCommand.TEXT_MAX_WIDTH = 150;
-Window_TacticsCommand.ICON_NAMES = ['icon_battleCommand_move', 'icon_battleCommand_action', 'icon_battleCommand_lastUsed', 'icon_battleCommand_wait'];
+// TODO dedicated momentum icon: an existing icon is used as a placeholder
+Window_TacticsCommand.ICON_NAMES = ['icon_battleCommand_move', 'icon_battleCommand_action', 'icon_battleCommand_run', 'icon_battleCommand_lastUsed', 'icon_battleCommand_wait'];
 
 export default Window_TacticsCommand.prototype = Object.create(Window_TacticsCommandBase.prototype);
 Window_TacticsCommand.prototype.constructor = Window_TacticsCommand;
 
 Window_TacticsCommand.prototype.initialize = function() {
     Window_TacticsCommandBase.prototype.initialize.call(this);
-
-    this.loadIcons();
 };
 
 Window_TacticsCommand.prototype.makeCommandList = function() {
@@ -35,6 +31,7 @@ Window_TacticsCommand.prototype.makeCommandList = function() {
         this.addMoveCommand();
         this.addActionCommand();
         this.addMomentumCommand();
+        this.addRecentCommand();
         this.addWaitCommand();
     }
 };
@@ -51,21 +48,17 @@ Window_TacticsCommand.prototype.addMomentumCommand = function() {
     this.addCommand(TEW.COMBAT.SYSTEM.momentum, TEW.COMBAT.SYSTEM.momentum, BattleManager.canUseMomentumAction());
 };
 
+// Last commands used by the actor
+Window_TacticsCommand.prototype.addRecentCommand = function() {
+    this.addCommand(TEW.COMBAT.SYSTEM.recent, TEW.COMBAT.SYSTEM.recent, this._actor.recentBattleCommands().length > 0);
+};
+
 Window_TacticsCommand.prototype.addWaitCommand = function() {
     this.addCommand(TEW.COMBAT.SYSTEM.wait, TEW.COMBAT.SYSTEM.wait, true);
 };
 
-Window_TacticsCommand.prototype.xPos = function() {
-    return Window_TacticsCommand.X_POS;
-};
-Window_TacticsCommand.prototype.yPos = function() {
-    return Window_TacticsCommand.Y_POS;
-};
 Window_TacticsCommand.prototype.textMaxWidth = function() {
     return Window_TacticsCommand.TEXT_MAX_WIDTH;
-};
-Window_TacticsCommand.prototype.extendedWidth = function() {
-    return Window_TacticsCommand.EXTENDED_WIDTH;
 };
 Window_TacticsCommand.prototype.imageCacheRid = function() {
     return Window_TacticsCommand.IMAGE_CACHE_RID;
